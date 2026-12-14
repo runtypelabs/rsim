@@ -25,6 +25,7 @@ const DEFAULT_REVIEW_BAND: f64 = 0.65;
 
 /// Declarative rule for offline `DecisionProviderSpec::Mock` or `LlmSpec::Mock`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct MockDecisionRule {
     /// Match when the serialized evidence contains this substring (case-insensitive).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -69,7 +70,7 @@ impl MockDecisionRule {
 /// Provider configuration for System-1 decision models.
 /// When omitted on `RunSpec`, `DecisionEngine` inherits credentials from `[llm]` or matching provider env vars.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum DecisionProviderSpec {
     #[serde(alias = "simulated")]
     Mock {
@@ -152,6 +153,7 @@ impl DecisionChoices {
 
 /// One bounded question evaluated by a decision model.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct DecisionCheckSpec {
     /// Optional label shown in assertion outcomes (defaults to `id` or truncated question).
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -68,8 +68,7 @@ fn mock_spec(with_sets_and_clusters: bool, trials: usize) -> Value {
                 { "system_contains": "STRICT_VERIFY", "user_contains": "hard_case", "reply": "VERIFIED_OK FOUND" },
                 { "user_contains": "hard_case", "reply": "UNVERIFIED" },
                 { "user_contains": "easy_case", "reply": "FOUND" }
-            ],
-            "default_reply": "DONE"
+            ]
         },
         "world": {
             "schema_sql": "CREATE TABLE items(id TEXT PRIMARY KEY, status TEXT);",

@@ -50,7 +50,7 @@ fn spec(variants: &[(&str, &str)], messages: &[String], trials: usize) -> Value 
         .collect();
     json!({
         "name": "evidence", "trials": trials, "concurrency": 8, "wave_cache_warming": false,
-        "llm": {"kind": "mock", "base_latency_ms": 0, "jitter_ms": 0, "rules": rules, "default_reply": "FAIL"},
+        "llm": {"kind": "mock", "base_latency_ms": 0, "jitter_ms": 0, "rules": rules},
         "world": {"tools": []},
         "variants": variants,
         "scenarios": scenarios

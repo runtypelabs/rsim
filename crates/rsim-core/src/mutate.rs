@@ -138,6 +138,7 @@ impl ToolSurfaceMutation {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ContextMutation {
     #[serde(default)]
     pub model_override: Option<String>,
@@ -170,6 +171,7 @@ pub struct ContextMutation {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SystemTextReplacement {
     pub find: String,
     pub replace: String,
