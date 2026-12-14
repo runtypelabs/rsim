@@ -885,7 +885,7 @@ fn plan(p: &PlanInputs) -> Option<Plan> {
     let tail = p.contract.tail();
     // WHY: a gain seen in a small run is not assumed to hold, a loss is.
     let assumed = if p.contract.margin.is_some() { p.difference.min(0.0) } else { p.difference };
-    let gap = (assumed - p.contract.threshold()).abs();
+    let gap = assumed - p.contract.threshold();
     if gap < MIN_PLANNED_GAP {
         return None;
     }
@@ -1319,9 +1319,18 @@ pub fn next_sentence_with_unused(e: &Evidence, unused_scenarios: usize) -> Optio
             }
             s
         }
+        (None, None) if e.difference < 0.0 => "The candidate is behind the baseline, so no run size would show it is better. \
+             Fix the regression, or state a margin if checking non-inferiority."
+            .to_string(),
+        (None, None) if e.difference > 0.0 => {
+            "The measured gain is too small to plan a practical run size. To check that it is no worse, state a margin.".to_string()
+        }
         (None, None) => "The two arms scored the same, so no run size would show the candidate is better. \
                          To check that it is no worse, state a margin."
             .to_string(),
+        (None, Some(margin)) if e.difference <= -margin => {
+            "The measured difference is at or below the margin, so no run size assuming it would meet the margin.".to_string()
+        }
         (None, Some(_)) => "The measured difference sits on the margin, so more data may not settle it.".to_string(),
     })
 }
@@ -2293,5 +2302,30 @@ mod tests {
         unknown.without_sources();
         assert_eq!((unknown.interval, unknown.bound_low, unknown.bound_high), (None, -1.0, 1.0));
         assert_eq!((seen(&unknown).sources, seen(&unknown).source_mean), (None, None));
+    }
+
+    #[test]
+    fn planner_does_not_recommend_more_sources_when_difference_is_at_or_below_threshold() {
+        let mut rows = vec![vec![TIE; 2]; 24];
+        rows[0] = vec![LOSS, TIE];
+        let (base, cand) = arms(&rows);
+        let no_margin = assess_with_request(&base, &cand, Contract::new(None, 1), by_scenario, true).unwrap();
+        assert_eq!(no_margin.outcome, Outcome::InsufficientEvidence);
+        assert!(no_margin.difference < 0.0);
+        assert!(no_margin.plan.is_none(), "unexpected plan for behind-baseline diff: {:?}", no_margin.plan);
+        let advice = next_sentence(&no_margin).unwrap();
+        assert!(advice.contains("behind the baseline"), "{advice}");
+        assert!(!advice.contains("Add scenarios"), "{advice}");
+
+        let mut worse_rows = vec![vec![TIE; 1]; 10];
+        worse_rows[0] = vec![LOSS];
+        let (base_w, cand_w) = arms(&worse_rows);
+        let past_margin = assess_with_request(&base_w, &cand_w, Contract::new(Some(0.05), 1), by_scenario, true).unwrap();
+        assert_eq!(past_margin.outcome, Outcome::InsufficientEvidence);
+        assert!(past_margin.difference <= -0.05);
+        assert!(past_margin.plan.is_none(), "unexpected plan for past-margin diff: {:?}", past_margin.plan);
+        let margin_advice = next_sentence(&past_margin).unwrap();
+        assert!(margin_advice.contains("at or below the margin"), "{margin_advice}");
+        assert!(!margin_advice.contains("Add scenarios"), "{margin_advice}");
     }
 }
