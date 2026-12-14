@@ -6,7 +6,7 @@ mod comments;
 
 use std::collections::BTreeSet;
 use std::env;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 
@@ -69,7 +69,15 @@ fn root() -> PathBuf {
 fn cargo() -> Command {
     let mut command = Command::new(env::var_os("CARGO").unwrap_or_else(|| OsString::from("cargo")));
     command.current_dir(root());
+    // INVARIANT: ring's build script watches these; leaking `cargo run`'s values rebuilds it and its dependents.
+    for (name, _) in env::vars_os().filter(|(name, _)| is_package_variable(name)) {
+        command.env_remove(name);
+    }
     command
+}
+
+fn is_package_variable(name: &OsStr) -> bool {
+    name.to_str().is_some_and(|name| name.starts_with("CARGO_PKG_") || name.starts_with("CARGO_MANIFEST_"))
 }
 
 fn run(step: &str, command: &mut Command) -> Result<(), String> {
@@ -195,7 +203,16 @@ fn new_crates(base: &str) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::lock_names;
+    use super::{cargo, lock_names};
+
+    #[test]
+    fn nested_cargo_does_not_inherit_this_package_environment() {
+        let command = cargo();
+        for name in ["CARGO_PKG_NAME", "CARGO_PKG_VERSION_MAJOR", "CARGO_MANIFEST_DIR"] {
+            assert!(std::env::var_os(name).is_some(), "cargo sets {name} for tests");
+            assert!(command.get_envs().any(|(key, value)| key == name && value.is_none()), "{name} leaks");
+        }
+    }
 
     #[test]
     fn lock_names_lists_registry_crates_once_and_skips_workspace_members() {
