@@ -65,6 +65,20 @@ class Screening(unittest.TestCase):
         self.assertEqual(result["status"], "approved", result["reason"])
         self.assertEqual(result["selection"]["finalists"], ["a", "b", "c"])
 
+    def test_marginal_development_loss_is_ranked_but_mixed_holdout_cannot_approve(self):
+        self.plan["prompts"] = {key: self.plan["prompts"][key] for key in ("base", "a", "b", "c")}
+        self.plan["rules"][:0] = [
+            dict(user_contains="missing parcel", reply="specialist"),
+            dict(user_contains="late shipment", reply="specialist"),
+            dict(user_contains="broken seal", system_contains="Close", reply="specialist"),
+            dict(system_contains="template c", reply="Closed."),
+        ]
+        result = self.evaluate()
+        self.assertEqual(result["work"]["screen"]["exit"], 1)
+        self.assertEqual(result["selection"]["finalists"], ["a", "b", "c"])
+        self.assertEqual(result["status"], "abstained")
+        self.assertEqual(result["work"]["confirm"]["exit"], 3)
+
     def test_history_scope_and_prior_attempts(self):
         plan = self.root / "plan.json"
 

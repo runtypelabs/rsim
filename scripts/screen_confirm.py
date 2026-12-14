@@ -196,7 +196,7 @@ def full_run(folder, plan, stage, candidates, keys, result):
     verify(spec, rows, report, ledger)
     if not confirm:
         candidates = report["variants"][1:]
-        worse = any(v["verdict"] == "WORSE" for v in candidates)
+        worse = any(v["verdict"] in ("WORSE", "REGRESSION FAIL") for v in candidates)
         critical = any((v.get("critical") or {}).get("failed", 0) for v in candidates)
         require(not report["release"]["requested"] and not critical and ledger["exit"] == int(worse),
                 "Development run failed")
