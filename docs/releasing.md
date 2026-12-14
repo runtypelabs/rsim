@@ -43,7 +43,9 @@ notify the downstream runner deployment. **Do not push a stable tag to test a bu
 ## Ship and verify
 
 - [ ] Confirm the reviewed commit is on main and CI passed. Tag it `vX.Y.Z`
-  matching the manifest. Verify the release assets against `SHA256SUMS`,
+  matching the manifest. For a manual publish on a stable tag, uncheck **dry_run**.
+  Leave **publish_github_packages** and **notify_core** unchecked unless those
+  destinations are intended. Verify the release assets against `SHA256SUMS`,
   check the production installer and confirm the runner deployment handoff.
 - [ ] For npm, approve only the intended release. The job publishes platforms
   first, then the launcher, and tests a registry install. On partial failure,
