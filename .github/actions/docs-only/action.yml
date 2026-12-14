@@ -1,0 +1,30 @@
+name: Detect a docs-only pull request
+description: >-
+  Sets `code` to false when a pull request changes only prose and images, so the job can skip its
+  remaining steps and still report success. Required checks stay pending when a workflow is skipped
+  by path filters or a matrix job by `if`, so the skip happens per step. Needs a checkout of the
+  merge commit with its parents (fetch-depth 2 or 0).
+outputs:
+  code:
+    description: "'true' unless every changed file is documentation."
+    value: ${{ steps.detect.outputs.code }}
+runs:
+  using: composite
+  steps:
+    - id: detect
+      shell: bash
+      env:
+        EVENT: ${{ github.event_name }}
+      run: |
+        set -euo pipefail
+        code=true
+        if [[ "$EVENT" == pull_request ]]; then
+          # --no-renames lists both sides of a move, so moving code into docs/ still counts as code.
+          files=$(git diff --name-only --no-renames HEAD^1 HEAD)
+          # LICENSE, examples/ and .changeset/ are read by tests or release scripts and are not listed here.
+          if [[ -n "$files" ]] && ! grep -qvE '^([^/]+\.md|docs/.+\.md|assets/.+\.(gif|png|jpe?g|svg|webp|mp4))$' <<<"$files"; then
+            code=false
+            echo "Documentation-only pull request: skipping the build and test steps." >> "$GITHUB_STEP_SUMMARY"
+          fi
+        fi
+        echo "code=$code" | tee -a "$GITHUB_OUTPUT"
