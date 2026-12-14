@@ -744,6 +744,14 @@ and any continuation; it reads evidence from the bound host rather than a
 second copy of the conversation. One valid result ends that check. A retry
 model is not a second vote. An unconfirmed dispatch stops execution.
 
+For a new episode with a confirmed host budget, the policy's
+`per_call_limit_usd` is a ceiling, not a minimum balance.
+Each attempt reserves the smaller of that ceiling and the remaining run
+and episode balances. The body and header carry the same reservation in
+dollars and whole microdollars respectively. The host must decline before
+dispatch when the priced request exceeds it. Historical regrades and
+episodes without a confirmed host budget still reserve the full ceiling.
+
 Each scored check includes a `gradingReceipt` with its original ordinal,
 role, severity, outcome and settled attempts. Where applicable the score
 also carries `verdict` and `verdictCategory`. A missing grade is not a

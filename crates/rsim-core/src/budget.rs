@@ -40,6 +40,7 @@ impl ModelHolds<'_> {
 pub(crate) enum CallBudget {
     Model { bound: bool },
     Fixed(u64),
+    UpTo(u64),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -129,8 +130,8 @@ impl RunBudgetSignal {
         &self,
         run: Limit<'_>,
         episode: Option<Limit<'_>>,
-        minimum: u64,
-        mut take: impl FnMut(&mut Active) -> Option<T>,
+        bounds: std::ops::RangeInclusive<u64>,
+        mut take: impl FnMut(&mut Active, u64) -> Option<T>,
     ) -> Result<T, Denied> {
         loop {
             let changed = self.0.changed.notified();
@@ -144,17 +145,20 @@ impl RunBudgetSignal {
                 if self.exhausted() {
                     return Err(Denied::Run);
                 }
-                let mut waiting = false;
+                // INVARIANT: A temporary hold may delay a grant, but only committed spend shrinks it.
+                let mut grant = *bounds.end();
+                let mut available = u64::MAX;
                 for (limit, reason) in [(Some(run), Denied::Run), (episode, Denied::Episode)] {
                     let Some((counter, cap)) = limit else { continue };
                     let used = counter.load(Ordering::SeqCst);
-                    if cap.saturating_sub(used.saturating_sub(active.held(counter))) < minimum {
+                    grant = grant.min(cap.saturating_sub(used.saturating_sub(active.held(counter))));
+                    if grant < *bounds.start() {
                         return Err(reason);
                     }
-                    waiting |= cap.saturating_sub(used) < minimum;
+                    available = available.min(cap.saturating_sub(used));
                 }
-                if !waiting {
-                    if let Some(value) = take(&mut active) {
+                if available >= grant {
+                    if let Some(value) = take(&mut active, grant) {
                         return Ok(value);
                     }
                     // A reported charge raced the checked reservation.
@@ -169,11 +173,11 @@ impl RunBudgetSignal {
     }
 
     pub(crate) async fn available(&self, run: Limit<'_>) -> Result<(), Denied> {
-        self.with_capacity(run, None, 1, |_| Some(())).await
+        self.with_capacity(run, None, 1..=1, |_, _| Some(())).await
     }
 
     pub(crate) async fn acquire<'a>(&self, run: Limit<'a>) -> Result<BudgetReservation<'a>, Denied> {
-        self.with_capacity(run, None, 1, |active| {
+        self.with_capacity(run, None, 1..=1, |active, _| {
             let mut hold = BudgetReservation::acquire(run.0, run.1)?;
             active.track(&mut hold, self);
             Some(hold)
@@ -209,19 +213,20 @@ impl RunBudgetSignal {
         if std::ptr::eq(run.0, episode.0) {
             return Err(Denied::Episode);
         }
-        let minimum = match policy {
-            CallBudget::Fixed(0) => return Err(Denied::Run),
-            CallBudget::Fixed(amount) => amount,
-            CallBudget::Model { .. } => 1,
+        let bounds = match policy {
+            CallBudget::Fixed(0) | CallBudget::UpTo(0) => return Err(Denied::Run),
+            CallBudget::Fixed(amount) => amount..=amount,
+            CallBudget::UpTo(amount) => 1..=amount,
+            CallBudget::Model { .. } => 1..=1,
         };
-        let reserve = |(counter, cap): Limit<'a>, is_episode| match policy {
-            CallBudget::Fixed(amount) => BudgetReservation::reserve(counter, cap, amount),
+        let reserve = |(counter, cap): Limit<'a>, is_episode, grant| match policy {
+            CallBudget::Fixed(_) | CallBudget::UpTo(_) => BudgetReservation::reserve(counter, cap, grant),
             CallBudget::Model { bound } if is_episode => BudgetReservation::for_episode(counter, cap, bound),
             CallBudget::Model { .. } => BudgetReservation::acquire(counter, cap),
         };
-        self.with_capacity(run, Some(episode), minimum, |active| {
-            let mut run_hold = reserve(run, false)?;
-            let Some(mut episode_hold) = reserve(episode, true) else {
+        self.with_capacity(run, Some(episode), bounds, |active, grant| {
+            let mut run_hold = reserve(run, false, grant)?;
+            let Some(mut episode_hold) = reserve(episode, true, grant) else {
                 run_hold.settle(0);
                 return None;
             };
@@ -326,6 +331,27 @@ impl Drop for BudgetReservation<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn paired_grant_waits_for_holds_and_recomputes_after_settlement() {
+        let gate = RunBudgetSignal::default();
+        let run = AtomicU64::new(0);
+        let episode = AtomicU64::new(10);
+        let other = AtomicU64::new(0);
+        let (a, b) = gate.acquire_pair((&run, 100), (&other, 100), CallBudget::UpTo(85)).await.unwrap();
+        let next = gate.acquire_pair((&run, 100), (&episode, 80), CallBudget::UpTo(90));
+        tokio::pin!(next);
+        assert!(futures::poll!(&mut next).is_pending());
+        assert_eq!(episode.load(Ordering::SeqCst), 10);
+        b.settle(40);
+        a.settle(40);
+        let (run_hold, episode_hold) = tokio::time::timeout(std::time::Duration::from_secs(1), next).await.unwrap().unwrap();
+        assert_eq!((run_hold.amount(), episode_hold.amount()), (60, 60));
+        episode_hold.settle(25);
+        run_hold.settle(25);
+        assert_eq!(gate.close(&run), Some(65));
+        assert_eq!(episode.load(Ordering::SeqCst), 35);
+    }
 
     #[tokio::test]
     async fn uncertain_drop_cancellation_and_normal_settlement_wake_full_budget_waiters() {

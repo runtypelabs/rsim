@@ -917,7 +917,11 @@ pub(crate) async fn run_episode_with_meta(
                 episode: &intercept.episode_spend_microusd,
                 episode_cap: episode_budget_microusd,
             };
-            policy.grade(&input, req.llm, budget, &req.cancel, &[]).await?
+            if authorized_start.is_some() {
+                policy.grade_funded_episode(&input, req.llm, budget, &req.cancel).await?
+            } else {
+                policy.grade(&input, req.llm, budget, &req.cancel, &[]).await?
+            }
         }
     } else {
         let services = GradingServices {

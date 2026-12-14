@@ -10,6 +10,7 @@ struct Judge {
     results: Mutex<std::collections::VecDeque<Decision>>,
     requested: Mutex<Vec<(usize, u8, String)>>,
     continuations: Mutex<Vec<Option<String>>>,
+    limits: Mutex<Vec<f64>>,
 }
 
 impl Judge {
@@ -19,6 +20,7 @@ impl Judge {
             results: Mutex::new(results.into()),
             requested: Mutex::new(Vec::new()),
             continuations: Mutex::new(Vec::new()),
+            limits: Mutex::new(Vec::new()),
         }
     }
 }
@@ -32,6 +34,7 @@ impl Transport for Judge {
         futures::future::lazy(move |_| {
             self.requested.lock().unwrap().push((request.grader_index, request.attempt, request.model.into()));
             self.continuations.lock().unwrap().push(request.continuation.map(str::to_owned));
+            self.limits.locked().push(request.max_cost_usd);
             let outcome = self.results.lock().unwrap().pop_front().ok_or_else(|| anyhow::anyhow!("connection lost"))?;
             Ok(Response::Settled(JudgeReply {
                 request_id: request.request_id.clone(),
@@ -496,6 +499,75 @@ async fn changed_replay_arguments_need_a_verdict_unless_the_frozen_rule_excludes
 }
 
 #[tokio::test]
+async fn judge_uses_the_smaller_remaining_balance_on_each_attempt() {
+    let sc = scenario(json!([judge("goal")]));
+    let policy = sc.frozen_grading.as_ref().unwrap();
+    let obs = ToolObservation::complete();
+    let input = facts(&sc, &[], &[], &obs);
+    for (used_run, used_episode, expected) in [
+        (20_000, 10_000, [0.01, 0.01]),
+        (90_001, 0, [0.009999, 0.008999]),
+        (0, 80_001, [0.009999, 0.008999]),
+        (96_000, 80_000, [0.004, 0.003]),
+        (90_000, 85_000, [0.005, 0.004]),
+    ] {
+        let judge = Judge::new(vec![malformed(), output(Verdict::Pass)]);
+        let run = AtomicU64::new(used_run);
+        let ep = AtomicU64::new(used_episode);
+        let (result, usage) = policy
+            .evaluate_with(&input, &judge, budget(&run, &ep), &CancellationToken::new(), &[], crate::budget::CallBudget::UpTo)
+            .await
+            .unwrap();
+        assert_eq!(judge.limits.locked().as_slice(), expected);
+        assert!(result.passed);
+        assert_eq!(usage.calls, 2);
+        assert_eq!(run.load(Ordering::SeqCst), used_run + 2_000);
+        assert_eq!(ep.load(Ordering::SeqCst), used_episode + 2_000);
+    }
+}
+
+#[tokio::test]
+async fn funded_judge_does_not_dispatch_on_an_empty_balance() {
+    let sc = scenario(json!([judge("goal")]));
+    let policy = sc.frozen_grading.as_ref().unwrap();
+    let obs = ToolObservation::complete();
+    let input = facts(&sc, &[], &[], &obs);
+    for (used_run, used_episode) in [(100_000, 0), (0, 90_000)] {
+        let judge = Judge::new(vec![]);
+        let run = AtomicU64::new(used_run);
+        let ep = AtomicU64::new(used_episode);
+        let (result, usage) = policy
+            .evaluate_with(&input, &judge, budget(&run, &ep), &CancellationToken::new(), &[], crate::budget::CallBudget::UpTo)
+            .await
+            .unwrap();
+        assert_eq!(result.status, GradeStatus::ScoringFailed);
+        assert_eq!(usage.calls, 0);
+        assert!(judge.requested.locked().is_empty());
+        assert_eq!(judge.exhausted.exhausted(), used_run != 0);
+    }
+}
+
+#[tokio::test]
+async fn settlement_above_the_smaller_grant_keeps_both_holds() {
+    let sc = scenario(json!([judge("goal")]));
+    let obs = ToolObservation::complete();
+    let input = facts(&sc, &[], &[], &obs);
+    let judge = Judge::new(vec![output(Verdict::Pass)]);
+    let run = AtomicU64::new(91_000);
+    let ep = AtomicU64::new(89_500);
+    let result = sc
+        .frozen_grading
+        .as_ref()
+        .unwrap()
+        .evaluate_with(&input, &judge, budget(&run, &ep), &CancellationToken::new(), &[], crate::budget::CallBudget::UpTo)
+        .await;
+    assert!(result.is_err());
+    assert_eq!(judge.limits.locked().as_slice(), [0.0005]);
+    assert_eq!(run.load(Ordering::SeqCst), 91_500);
+    assert_eq!(ep.load(Ordering::SeqCst), 90_000);
+}
+
+#[tokio::test]
 async fn uncertain_calls_keep_the_reservation_and_are_not_retried() {
     let sc = scenario(json!([judge("goal")]));
     let policy = sc.frozen_grading.as_ref().unwrap();
@@ -712,11 +784,14 @@ async fn judge_gateway_uses_only_the_run_grant_and_a_confirmed_retry() {
         assert_eq!(body["checks"][0]["passed"],true);
         assert_eq!(body["graderIndex"],1);
         assert_eq!(body["checkId"],"check-1");
-        assert_eq!(body["maxCostUsd"],0.01);
         let outcome=if body["attempt"]==1 {
+            assert_eq!(body["maxCostUsd"],0.01);
+            assert_eq!(headers["x-rsim-max-cost-microusd"],"10000");
             assert_eq!(body["model"],"primary");
             json!({"kind":"invalid","continuation":"opaque"})
         }else{
+            assert_eq!(body["maxCostUsd"],0.0098);
+            assert_eq!(headers["x-rsim-max-cost-microusd"],"9800");
             assert_eq!(body["model"],"secondary");
             assert_eq!(body["continuation"],"opaque");
             json!({"kind":"verdict","verdict":"pass","reasoning":"confirmed","promptVersion":1,"evidence":[{"kind":"message","index":0}]})
@@ -734,15 +809,16 @@ async fn judge_gateway_uses_only_the_run_grant_and_a_confirmed_retry() {
     let messages = [json!({"role":"assistant","content":"yes"})];
     let f = facts(&sc, &messages, &[], &obs);
     let run = AtomicU64::new(0);
-    let ep = AtomicU64::new(0);
+    let ep = AtomicU64::new(80_000);
     let (grade, usage) =
-        sc.frozen_grading.as_ref().unwrap().grade(&f, &backend, budget(&run, &ep), &CancellationToken::new(), &[]).await.unwrap();
+        sc.frozen_grading.as_ref().unwrap().grade_funded_episode(&f, &backend, budget(&run, &ep), &CancellationToken::new()).await.unwrap();
     server.abort();
     assert!(grade.passed);
     assert_eq!(usage.calls, 2);
     assert_eq!(usage.input_tokens, 24);
     assert_eq!(usage.model.as_deref(), Some("secondary"));
     assert_eq!(run.load(Ordering::SeqCst), 400);
+    assert_eq!(ep.load(Ordering::SeqCst), 80_400);
     let receipts = grade.frozen.unwrap().receipts;
     assert_eq!(receipts[1].evidence, vec![Citation::Message { index: 0 }]);
     assert!(!serde_json::to_string(&receipts).unwrap().contains("opaque"));
