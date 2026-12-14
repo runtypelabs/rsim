@@ -60,7 +60,7 @@ entry points. Neither contains simulation logic.
 | `step_replay` | `rsim step-replay`: checks next-action drift against recorded steps. |
 | `regrade` | Re-evaluates a saved run against supplied checks. No target or world is started; the saved pack is data. Model-scored checks still call the judge provider. |
 | `diagnose` | Context-window diagnostics over a simpack: per-box accounting, prefix stability, ablations. |
-| `calibration` | Monte Carlo calibration of the statistical decision rules. |
+| `calibration` | Statistical validation of the decision rules: exact enumeration, seeded Monte Carlo populations, negative controls and an independent reference (`calibration::reference`). See [docs/statistical-validation.md](docs/statistical-validation.md). |
 
 ## Rules that hold everywhere
 

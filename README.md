@@ -461,7 +461,7 @@ All 11 subcommands accept `--json`. Run `rsim <command> --help` for full flags.
 | `import <INPUTS>...` | Convert OpenTelemetry (OTLP) or Runtype JSON traces into recorded model calls and an optional draft spec |
 | `guards <GUARDS>` | Check tool rules for deadlocks and unreachable tools, or test them against recorded `--traces` |
 | `report <RUN_DIR>` | Rebuild static `report.html` from a saved run directory |
-| `calibrate` | Compare simulated error frequencies with a [Monte Carlo tolerance](docs/calibration.md). This is not a guarantee. |
+| `calibrate` | Compare simulated error frequencies with a [Monte Carlo tolerance](docs/calibration.md). This is not a guarantee. Add `--suite fast` or `--suite extended` and `--out DIR` for [exact checks, coverage and power curves](docs/statistical-validation.md) in JSON and Markdown. |
 
 ## Limitations
 

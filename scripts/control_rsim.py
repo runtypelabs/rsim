@@ -206,6 +206,9 @@ def journey(name, folder):
                 and fork["incremental_cost_usd"] == child["cost_usd"]
                 and abs(fork["total_equivalent_cost_usd"] - fork["prefix_cost_usd"] - child["cost_usd"]) < 1e-10,
                 "Wrong fork costs")
+
+        calibrate_help = subprocess.run([BINARY, "calibrate", "--help"], capture_output=True, check=True)
+        require(b"--suite" in calibrate_help.stdout and b"--out" in calibrate_help.stdout, "Missing statistical validation suite")
         cmd = [BINARY, "diff", folder, folder, "--json"]
         ambiguous = subprocess.run(cmd, capture_output=True)
         require(ambiguous.returncode == 2, "Multi-variant diff did not require an explicit selection")

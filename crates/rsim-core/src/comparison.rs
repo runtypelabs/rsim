@@ -274,7 +274,7 @@ pub struct ComparisonInputs<'a> {
 
 debug_fields!(ComparisonInputs<'_>, scheduled_trials);
 
-fn apply_design_veto(evidence: &mut Option<Evidence>, search_only: bool, budget_stopped: bool) {
+pub(crate) fn apply_design_veto(evidence: &mut Option<Evidence>, search_only: bool, budget_stopped: bool) {
     let Some(ev) = evidence else { return };
     if let Some(why) = ev.conditional_scope() {
         ev.release.supported = false;
@@ -1594,6 +1594,7 @@ pub fn diff_run_dirs(
 
 #[cfg(test)]
 mod tests {
+    mod calibration;
     use super::*;
     use crate::grader::GradeResult;
     use crate::spec::{LlmSpec, TargetSpec, VariantSpec, WorldSpec};
