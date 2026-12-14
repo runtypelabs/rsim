@@ -62,7 +62,6 @@ jobs:
 
   build:
     name: Build ${{ matrix.target }}
-    needs: version
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     strategy:
@@ -125,11 +124,10 @@ jobs:
           cp "target/$TARGET/release/${{ matrix.file }}" "dist/${{ matrix.file }}"
       - name: Check the reported version
         if: matrix.runnable
-        env:
-          VERSION: ${{ needs.version.outputs.version }}
         run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
           reported="$(dist/${{ matrix.file }} --version | tr -d '\r')"
-          test "$reported" = "rsim $VERSION" || { echo "::error::got '$reported'"; exit 1; }
+          test "$reported" = "rsim $version" || { echo "::error::got '$reported'"; exit 1; }
       - uses: actions/upload-artifact@v4
         with:
           name: rsim-${{ matrix.target }}
@@ -139,7 +137,6 @@ jobs:
 
   build-runner:
     name: Build rsim-runner (x86_64-unknown-linux-musl)
-    needs: version
     runs-on: ubuntu-latest
     timeout-minutes: 30
     defaults:
@@ -165,15 +162,35 @@ jobs:
           mkdir -p dist
           cp target/x86_64-unknown-linux-musl/release/rsim-runner dist/rsim-runner
       - name: Check reported rsim-runner version
-        env:
-          VERSION: ${{ needs.version.outputs.version }}
         run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
           reported="$(dist/rsim-runner --version | tr -d '\r')"
-          test "$reported" = "rsim-runner $VERSION" || { echo "::error::got '$reported'"; exit 1; }
+          test "$reported" = "rsim-runner $version" || { echo "::error::got '$reported'"; exit 1; }
       - uses: actions/upload-artifact@v4
         with:
           name: runner-x86_64-unknown-linux-musl
           path: dist/rsim-runner
+          if-no-files-found: error
+
+  licenses:
+    name: Collect licenses
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: '1.100.1'
+      - name: Collect licenses for the release binaries
+        run: |
+          cargo fetch --locked
+          python3 scripts/ci/rsim-notices.py > LICENSE.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: binary-licenses
+          path: LICENSE.txt
           if-no-files-found: error
 
   release:
@@ -225,7 +242,7 @@ jobs:
 
   pack:
     name: Pack GitHub Packages and public npm tarballs
-    needs: [version, build]
+    needs: [version, build, licenses]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -239,24 +256,18 @@ jobs:
         with:
           pattern: rsim-*
           path: binaries
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: '1.100.1'
-      - name: Collect licenses for the release binaries
-        run: |
-          cargo fetch --locked
-          python3 scripts/ci/rsim-notices.py > binaries/LICENSE.txt
-      - uses: actions/upload-artifact@v4
+      - uses: actions/download-artifact@v4
         with:
           name: binary-licenses
-          path: binaries/LICENSE.txt
-          if-no-files-found: error
+          path: binaries
       - name: Pack five platform packages and launcher per registry
         env:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
-          bash scripts/ci/rsim-npm-pack.sh "$VERSION" binaries packed/github --public
+          bash scripts/ci/rsim-npm-pack.sh "$VERSION" binaries packed/github --public &
+          github=$!
           bash scripts/ci/rsim-npm-pack.sh "$VERSION" binaries packed/npmjs --npmjs
+          wait "$github"
       - name: Install and run the packed Linux CLI offline
         env:
           VERSION: ${{ needs.version.outputs.version }}
@@ -304,14 +315,11 @@ jobs:
             npm publish "./$tarball" --tag latest --ignore-scripts
           done
 
+  # Waits for the staging installer, then runs alongside the production one so it adds no wall time.
   npmjs:
     name: Publish public npm packages
-    needs: [version, pack, release, cdn-production]
-    if: >-
-      needs.version.outputs.publish == 'true' &&
-      github.repository == 'runtypelabs/rsim' &&
-      github.event.repository.visibility == 'public' &&
-      vars.RSIM_NPMJS_VERSION == needs.version.outputs.version
+    needs: [version, pack, cdn-staging]
+    if: needs.version.outputs.publish == 'true' && github.repository == 'runtypelabs/rsim'
     environment: npm-production
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -319,6 +327,9 @@ jobs:
       contents: read
       id-token: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -326,37 +337,25 @@ jobs:
         with:
           name: npm-tarballs-npmjs
           path: packed
-      - name: Publish platform packages before the launcher via trusted publishing
+      # Trusted publishing attaches provenance by itself once the repository is public.
+      - name: Publish platform packages in parallel, then the launcher
         env:
           VERSION: ${{ needs.version.outputs.version }}
-        run: |
-          registry=https://registry.npmjs.org
-          for tarball in packed/platform/*.tgz packed/launcher/*.tgz; do
-            manifest=$(tar -xOf "$tarball" package/package.json)
-            name=$(jq -er '.name' <<< "$manifest")
-            test "$(jq -er '.version' <<< "$manifest")" = "$VERSION"
-            status=$(curl -sS --retry 3 -o metadata.json -w '%{http_code}' "$registry/${name/\//%2f}/$VERSION")
-            case "$status" in
-              200)
-                digest=$(openssl dgst -sha512 -binary "$tarball" | openssl base64 -A)
-                if [[ "$(jq -er '.dist.integrity' metadata.json)" != "sha512-$digest" ]]; then
-                  echo "::error::$name@$VERSION already exists with different contents"
-                  exit 1
-                fi
-                echo "Already published: $name@$VERSION (verified)"
-                ;;
-              404) npm publish "./$tarball" --access public --provenance --ignore-scripts --registry="$registry/" ;;
-              *) echo "::error::Unexpected registry response: $status"; exit 1 ;;
-            esac
-          done
+        run: bash scripts/ci/rsim-npm-publish.sh packed
       - name: Verify a clean install from public npm
         env:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
-          prefix="$RUNNER_TEMP/rsim-npm"
-          npm install --prefix "$prefix" --ignore-scripts --no-audit --no-fund \
-            --registry=https://registry.npmjs.org/ "@runtypelabs/rsim@$VERSION"
-          test "$("$prefix/node_modules/.bin/rsim" --version)" = "rsim $VERSION"
+          for attempt in {1..18}; do
+            prefix="$RUNNER_TEMP/rsim-npm-$attempt"
+            if npm install --prefix "$prefix" --prefer-online --ignore-scripts --no-audit --no-fund \
+                 --registry=https://registry.npmjs.org/ "@runtypelabs/rsim@$VERSION" &&
+               test "$("$prefix/node_modules/.bin/rsim" --version)" = "rsim $VERSION"; then
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::npm did not serve a working @runtypelabs/rsim@$VERSION"; exit 1
 
   cdn-staging:
     name: Publish staging installer (get.runtype-staging.com)

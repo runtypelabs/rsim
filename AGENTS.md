@@ -43,8 +43,8 @@ The full test suite takes about 11 seconds with [cargo-nextest](https://nexte.st
   `rust-toolchain.toml`: it breaks the musl release build.
 - **`default-members` is only `rsim-cli`.** A bare `cargo build` or `cargo test` skips the
   runner and the other crates. Pass `--workspace`, or use `cargo xtask`.
-- **Never build `--release` locally to check a change.** The release profile uses thin
-  LTO with one codegen unit and takes minutes. A dev build proves the same thing.
+- **Never build `--release` locally to check a change.** The release profile
+  optimizes every dependency and takes minutes. A dev build proves the same thing.
 - **New integration test files.** `crates/rsim-cli/tests/*.rs` compile as one binary
   (`tests/it.rs`). Add `mod <name>;` there for a new file, or its tests do not run; a
   guard test fails when one is missing.
