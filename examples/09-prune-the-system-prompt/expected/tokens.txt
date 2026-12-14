@@ -1,0 +1,12 @@
+$ python3 tokens.py
+variant                              pass  in tok/ep  vs base  out tok/ep  agent $/1k eps  vs base
+Full prompt (20 sections)           65.3%       5434    +0.0%         646           0.866    +0.0%
+- 03 security incidents             41.7%       5265    -3.1%         819           0.936    +8.1%
+- 05 ALWAYS ticket                  83.3%       4060   -25.3%         332           0.572   -33.9%
+- 05 ALWAYS ticket - 04 brevity c   98.6%       3956   -27.2%         364           0.578   -33.3%
+- 13 14 obsolete notices            66.7%       5269    -3.0%         692           0.873    +0.8%
+Trim 9 sections                     95.8%       3355   -38.3%         341           0.506   -41.6%
+Trim 8 sections, keep 08            98.6%       3489   -35.8%         327           0.513   -40.8%
+note: 1 episodes carry no token counts (served from cache); run once with --no-cache for full numbers
+exit=0
+

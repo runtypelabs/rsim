@@ -1,0 +1,20 @@
+[
+  {
+    "id": "upgrade",
+    "recordedModelCalls": [
+      {
+        "protocol": "openai_chat",
+        "request": {
+          "model": "mock-large",
+          "messages": [
+            { "role": "system", "content": "Only Pro includes audit logs." },
+            { "role": "user", "content": "I need audit logs. Should I stay on Basic?" }
+          ]
+        },
+        "response": {
+          "choices": [{ "finish_reason": "stop", "message": { "role": "assistant", "content": "Choose Pro. Basic excludes audit logs." } }]
+        }
+      }
+    ]
+  }
+]

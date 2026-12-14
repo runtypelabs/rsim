@@ -1,0 +1,19 @@
+[
+  {
+    "id": "refund_window",
+    "name": "Require a recent order",
+    "tool": "refund",
+    "mode": "enforced",
+    "rule": {
+      "kind": "require_prior_call",
+      "priorTool": "lookup",
+      "requireSuccess": true,
+      "resultConditions": [{ "path": "age", "op": "lte", "value": 30 }],
+      "argMatches": [{ "argPath": "id", "priorResultPath": "id" }]
+    },
+    "onViolation": {
+      "action": "block",
+      "errorDesign": { "code": "REFUND_WINDOW", "message": "Only orders up to 30 days old qualify." }
+    }
+  }
+]

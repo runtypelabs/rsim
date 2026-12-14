@@ -1,0 +1,125 @@
+# The first pass (495 episodes, $0.5592, 566 s) lost one haiku episode to a provider timeout and exited 2.
+# Running the same command again reran only that episode; this is that clean run. COST reads $0 for reused episodes.
+$ rsim run suite.toml --pricing-source none; echo $?
+  plan: 31 scenarios × 4 trials is too small for equal outcomes to clear a 5.0-pt margin (unseen loss bound 12.37 pts; need 80 independent scenarios and at least 10 pairs, ~704 scenarios if 20% change)
+
+rsim gear-hire-model-upgrade (run_c49e21c9ca) │ 496 episodes (495 cached, 0 pruned) │ 8.42s │ $0.0009
+  VARIANT                  SCORED   UNSCORED      PASS    PASS^4        SOURCE MEAN [RANGE]  W / L / T      DIRECTION     COST
+  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  current: gpt-4.1-mini   124/124     0 (0%)     87.9%     83.9%                          —          —       BASELINE  $0.0000
+  current again (A/A)     124/124     0 (0%)     89.5%     80.7%    +2% [98.33%: -16%,+61%]    7/5/112   NOT DETECTED  $0.0000
+  candidate: gpt-6-luna   124/124     0 (0%)     98.4%     93.5%    +10% [98.33%: -9%,+70%]   13/0/111   NOT DETECTED  $0.0000
+  candidate: claude-hai…  124/124     0 (0%)     96.8%     93.5%    +9% [98.33%: -13%,+68%]   15/4/105   NOT DETECTED  $0.0009
+  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Control: current: gpt-4.1-mini │ 87.9% pass │ by trial 90% / 87% / 87% / 87% │ spread 3.2 pts │ 6% of scenarios flipped between trials │ 84% passed every trial
+  current again (A/A) vs current: gpt-4.1-mini: trials: 7 only current again (A/A) passed, 5 only baseline passed, 104 both, 8 neither │ clusters: 1 only current again (A/A), 0 only baseline │ no conclusion (fewer than 10 clusters that changed) │ source mean 98.33% confidence range -16% to +61% (31 clusters)
+      tool_calls: mean -0.0161 (interval -0.1452 to +0.1532), median +0.0000 per scenario (3 up, 20 same, 8 down)
+      model_calls: mean -0.0242 (interval -0.1210 to +0.0806), median +0.0000 per scenario (3 up, 22 same, 6 down)
+      cost_usd: mean -0.0000 (interval -0.0001 to +0.0000), median -0.0000 per scenario (13 up, 0 same, 18 down)
+      latency_ms_per_turn: mean +1073.5242 (interval -471.4032 to +2703.3629), median +246.0000 per scenario (16 up, 0 same, 15 down)
+  candidate: gpt-6-luna vs current: gpt-4.1-mini: trials: 13 only candidate: gpt-6-luna passed, 0 only baseline passed, 109 both, 2 neither │ clusters: 3 only candidate: gpt-6-luna, 0 only baseline │ no conclusion (fewer than 10 clusters that changed) │ source mean 98.33% confidence range -9% to +70% (31 clusters)
+      tool_calls: mean +0.1371 (interval -0.0403 to +0.3306), median +0.0000 per scenario (11 up, 16 same, 4 down)
+      model_calls: mean +0.0887 (interval -0.1048 to +0.2823), median +0.0000 per scenario (8 up, 19 same, 4 down)
+      cost_usd: mean -0.0011 (interval -0.0013 to -0.0010), median -0.0012 per scenario (0 up, 0 same, 31 down)
+      latency_ms_per_turn: mean +174.6694 (interval -1040.5000 to +1286.3145), median +767.5000 per scenario (16 up, 0 same, 15 down)
+  candidate: claude-haiku-5.5 vs current: gpt-4.1-mini: trials: 15 only candidate: claude-haiku-5.5 passed, 4 only baseline passed, 105 both, 0 neither │ clusters: 3 only candidate: claude-haiku-5.5, 1 only baseline │ no conclusion (fewer than 10 clusters that changed) │ source mean 98.33% confidence range -13% to +68% (31 clusters)
+      tool_calls: mean +0.0887 (interval -0.2339 to +0.3710), median +0.0000 per scenario (12 up, 12 same, 7 down)
+      model_calls: mean -0.3952 (interval -0.7016 to -0.1210), median +0.0000 per scenario (2 up, 15 same, 14 down)
+      cost_usd: mean -0.0005 (interval -0.0006 to -0.0004), median -0.0004 per scenario (1 up, 0 same, 30 down)
+      latency_ms_per_turn: mean -844.6210 (interval -2006.7097 to +316.9677), median -1106.2500 per scenario (10 up, 0 same, 21 down)
+  current: gpt-4.1-mini observed: 124 of 124 episodes scheduled scored │ 109 passed, 15 failed │ 31 independent sources, 31 scenarios │ 0 fresh, 124 reused
+  current again (A/A): insufficient evidence │ needs within 5.0 points of the baseline │ difference +1.6 pts │ source mean +1.6 pts, at worst -14.16 (98.33% bound) │ interval half-width 35.68 pts │ floor with more trials: ±14.31 pts with 31 independent sources
+      observed: 124 comparable pairs of 124 scheduled │ 31 independent sources, 31 scenarios │ pairs: 7 better, 5 worse, 112 same │ sources: 1 improved on every pair, 4 harmed │ 0 fresh, 124 reused │ scope: 124 end to end
+      release: abstained │ Conservative mean-loss product bound at a 1.67% error rate: 4 of 31 independent sources harmed and 1 improved on every pair, against a 5.0-point margin (p=1.0000). Approval needs no harmed source among at least 80 independent sources, or enough sources improved on every pair.
+      next: Add scenarios to reach 346 independent sources, with 1 trial per new case. That is 630 more episodes, a normal-approximation planning estimate with an 80% chance of separating the result from the threshold if there is no true difference. The confidence interval and the release rule are stricter, and approval still needs the release rule.
+  candidate: gpt-6-luna: insufficient evidence │ needs within 5.0 points of the baseline │ difference +10.5 pts │ source mean +10.5 pts, at worst -7.29 (98.33% bound) │ interval half-width 36.67 pts │ floor with more trials: ±14.31 pts with 31 independent sources
+      observed: 124 comparable pairs of 124 scheduled │ 31 independent sources, 31 scenarios │ pairs: 13 better, 0 worse, 111 same │ sources: 1 improved on every pair, 0 harmed │ 0 fresh, 124 reused │ scope: 124 end to end
+      release: abstained │ Conservative mean-loss product bound at a 1.67% error rate: 0 of 31 independent sources harmed and 1 improved on every pair, against a 5.0-point margin (p=0.1020). Approval needs no harmed source among at least 80 independent sources, or enough sources improved on every pair.
+      next: Add scenarios to reach 340 independent sources, with 1 trial per new case. That is 618 more episodes, a normal-approximation planning estimate with an 80% chance of separating the result from the threshold if there is no true difference. The confidence interval and the release rule are stricter, and approval still needs the release rule.
+  candidate: claude-haiku-5.5: insufficient evidence │ needs within 5.0 points of the baseline │ difference +8.9 pts │ source mean +8.9 pts, at worst -11.40 (98.33% bound) │ interval half-width 37.93 pts │ floor with more trials: ±14.31 pts with 31 independent sources
+      observed: 124 comparable pairs of 124 scheduled │ 31 independent sources, 31 scenarios │ pairs: 15 better, 4 worse, 105 same │ sources: 3 improved on every pair, 2 harmed │ 0 fresh, 124 reused │ scope: 124 end to end
+      release: abstained │ Conservative mean-loss product bound at a 1.67% error rate: 2 of 31 independent sources harmed and 3 improved on every pair, against a 5.0-point margin (p=1.0000). Approval needs no harmed source among at least 80 independent sources, or enough sources improved on every pair.
+      next: Add scenarios to reach 527 independent sources, with 1 trial per new case. That is 992 more episodes, about $0.46, a normal-approximation planning estimate with an 80% chance of separating the result from the threshold if there is no true difference. The confidence interval and the release rule are stricter, and approval still needs the release rule.
+
+  Set "routine" │ 15 scenarios │ 15 clusters
+  VARIANT                  SCORED   UNSCORED      PASS    PASS^4        SOURCE MEAN [RANGE]  W / L / T      DIRECTION     COST
+  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  current: gpt-4.1-mini     60/60     0 (0%)     90.0%     86.7%                          —          —       BASELINE  $0.0000
+  current again (A/A)       60/60     0 (0%)     85.0%     66.7%    -5% [98.33%: -34%,+27%]     2/5/53   NOT DETECTED  $0.0000
+  candidate: gpt-6-luna     60/60     0 (0%)    100.0%    100.0%   +10% [98.33%: -25%,+95%]     6/0/54   NOT DETECTED  $0.0000
+  candidate: claude-hai…    60/60     0 (0%)     93.3%     86.7%    +3% [98.33%: -33%,+89%]     6/4/50   NOT DETECTED  $0.0000
+  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Control: current: gpt-4.1-mini │ 90.0% pass │ by trial 93% / 87% / 93% / 87% │ spread 6.7 pts │ 7% of scenarios flipped between trials │ 87% passed every trial
+  current again (A/A) vs current: gpt-4.1-mini: trials: 2 only current again (A/A) passed, 5 only baseline passed, 49 both, 4 neither │ clusters: 0 only current again (A/A), 0 only baseline │ no conclusion (fewer than 10 clusters that changed) │ source mean 98.33% confidence range -34% to +27% (15 clusters)
+      tool_calls: mean -0.1000 (interval -0.1833 to -0.0167), median +0.0000 per scenario (1 up, 8 same, 6 down)
+      model_calls: mean -0.0833 (interval -0.2167 to +0.0500), median +0.0000 per scenario (1 up, 10 same, 4 down)
+      cost_usd: mean -0.0001 (interval -0.0002 to -0.0000), median -0.0000 per scenario (6 up, 0 same, 9 down)
+      latency_ms_per_turn: mean +648.6167 (interval -1484.9833 to +2991.9500), median -689.0000 per scenario (7 up, 0 same, 8 down)
+  candidate: gpt-6-luna vs current: gpt-4.1-mini: trials: 6 only candidate: gpt-6-luna passed, 0 only baseline passed, 54 both, 0 neither │ clusters: 1 only candidate: gpt-6-luna, 0 only baseline │ no conclusion (fewer than 10 clusters that changed) │ source mean 98.33% confidence range -25% to +95% (15 clusters)
+      tool_calls: mean +0.2000 (interval +0.0500 to +0.3833), median +0.0000 per scenario (6 up, 8 same, 1 down)
+      model_calls: mean +0.1667 (interval +0.0000 to +0.3667), median +0.0000 per scenario (4 up, 10 same, 1 down)
+      cost_usd: mean -0.0014 (interval -0.0015 to -0.0013), median -0.0016 per scenario (0 up, 0 same, 15 down)
+      latency_ms_per_turn: mean -51.3167 (interval -2187.9333 to +1964.8333), median -66.5000 per scenario (7 up, 0 same, 8 down)
+  candidate: claude-haiku-5.5 vs current: gpt-4.1-mini: trials: 6 only candidate: claude-haiku-5.5 passed, 4 only baseline passed, 50 both, 0 neither │ clusters: 1 only candidate: claude-haiku-5.5, 1 only baseline │ no conclusion (fewer than 10 clusters that changed) │ source mean 98.33% confidence range -33% to +89% (15 clusters)
+      tool_calls: mean +0.1667 (interval -0.0333 to +0.3667), median +0.0000 per scenario (6 up, 7 same, 2 down)
+      model_calls: mean -0.3833 (interval -0.6500 to -0.1333), median +0.0000 per scenario (0 up, 8 same, 7 down)
+      cost_usd: mean -0.0006 (interval -0.0006 to -0.0005), median -0.0005 per scenario (0 up, 0 same, 15 down)
+      latency_ms_per_turn: mean -974.8167 (interval -2560.3833 to +626.8500), median -1594.7500 per scenario (4 up, 0 same, 11 down)
+  current: gpt-4.1-mini observed: 60 of 60 episodes scheduled scored │ 54 passed, 6 failed │ 15 independent sources, 15 scenarios │ 0 fresh, 60 reused
+  current again (A/A): insufficient evidence │ needs within 5.0 points of the baseline │ difference -5.0 pts │ source mean -5.0 pts, at worst -31.39 (98.33% bound) │ interval half-width 27.70 pts │ floor with more trials: ±27.32 pts with 15 independent sources
+      observed: 60 comparable pairs of 60 scheduled │ 15 independent sources, 15 scenarios │ pairs: 2 better, 5 worse, 53 same │ sources: 0 improved on every pair, 4 harmed │ 0 fresh, 60 reused │ scope: 60 end to end
+      release: not requested │ A breakdown of the run: the release decision is read on the whole run only. Conservative mean-loss product bound at a 1.67% error rate: 4 of 15 independent sources harmed and 0 improved on every pair, against a 5.0-point margin (p=1.0000). Approval needs no harmed source among at least 80 independent sources, or enough sources improved on every pair.
+      next: The measured difference sits on the margin, so more data may not settle it.
+  candidate: gpt-6-luna: insufficient evidence │ needs within 5.0 points of the baseline │ difference +10.0 pts │ source mean +10.0 pts, at worst -21.80 (98.33% bound) │ interval half-width 55.85 pts │ floor with more trials: ±27.32 pts with 15 independent sources
+      observed: 60 comparable pairs of 60 scheduled │ 15 independent sources, 15 scenarios │ pairs: 6 better, 0 worse, 54 same │ sources: 1 improved on every pair, 0 harmed │ 0 fresh, 60 reused │ scope: 60 end to end
+      release: not requested │ A breakdown of the run: the release decision is read on the whole run only. Conservative mean-loss product bound at a 1.67% error rate: 0 of 15 independent sources harmed and 1 improved on every pair, against a 5.0-point margin (p=0.2316). Approval needs no harmed source among at least 80 independent sources, or enough sources improved on every pair.
+      next: Add scenarios to reach 336 independent sources, with 1 trial per new case. That is 642 more episodes, a normal-approximation planning estimate with an 80% chance of separating the result from the threshold if there is no true difference. The confidence interval and the release rule are stricter, and approval still needs the release rule.
+  candidate: claude-haiku-5.5: insufficient evidence │ needs within 5.0 points of the baseline │ difference +3.3 pts │ source mean +3.3 pts, at worst -30.06 (98.33% bound) │ interval half-width 56.64 pts │ floor with more trials: ±27.32 pts with 15 independent sources
+      observed: 60 comparable pairs of 60 scheduled │ 15 independent sources, 15 scenarios │ pairs: 6 better, 4 worse, 50 same │ sources: 1 improved on every pair, 2 harmed │ 0 fresh, 60 reused │ scope: 60 end to end
+      release: not requested │ A breakdown of the run: the release decision is read on the whole run only. Conservative mean-loss product bound at a 1.67% error rate: 2 of 15 independent sources harmed and 1 improved on every pair, against a 5.0-point margin (p=1.0000). Approval needs no harmed source among at least 80 independent sources, or enough sources improved on every pair.
+      next: Add scenarios to reach 616 independent sources, with 1 trial per new case. That is 1202 more episodes, a normal-approximation planning estimate with an 80% chance of separating the result from the threshold if there is no true difference. The confidence interval and the release rule are stricter, and approval still needs the release rule.
+
+  Set "edge" │ 16 scenarios │ 16 clusters
+  VARIANT                  SCORED   UNSCORED      PASS    PASS^4        SOURCE MEAN [RANGE]  W / L / T      DIRECTION     COST
+  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  current: gpt-4.1-mini     64/64     0 (0%)     85.9%     81.2%                          —          —       BASELINE  $0.0000
+  current again (A/A)       64/64     0 (0%)     93.8%     93.8%    +8% [98.33%: -25%,+91%]     5/0/59   NOT DETECTED  $0.0000
+  candidate: gpt-6-luna     64/64     0 (0%)     96.9%     87.5%   +11% [98.33%: -23%,+41%]     7/0/57   NOT DETECTED  $0.0000
+  candidate: claude-hai…    64/64     0 (0%)    100.0%    100.0%   +14% [98.33%: -21%,+97%]     9/0/55   NOT DETECTED  $0.0009
+  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Control: current: gpt-4.1-mini │ 85.9% pass │ by trial 88% / 88% / 81% / 88% │ spread 6.3 pts │ 6% of scenarios flipped between trials │ 81% passed every trial
+  current again (A/A) vs current: gpt-4.1-mini: trials: 5 only current again (A/A) passed, 0 only baseline passed, 55 both, 4 neither │ clusters: 1 only current again (A/A), 0 only baseline │ no conclusion (fewer than 10 clusters that changed) │ source mean 98.33% confidence range -25% to +91% (16 clusters)
+      tool_calls: mean +0.0625 (interval -0.1719 to +0.3750), median +0.0000 per scenario (2 up, 12 same, 2 down)
+      model_calls: mean +0.0313 (interval -0.0938 to +0.1875), median +0.0000 per scenario (2 up, 12 same, 2 down)
+      cost_usd: mean +0.0000 (interval -0.0000 to +0.0001), median -0.0000 per scenario (7 up, 0 same, 9 down)
+      latency_ms_per_turn: mean +1471.8750 (interval -353.1719 to +3968.8906), median +381.1250 per scenario (9 up, 0 same, 7 down)
+  candidate: gpt-6-luna vs current: gpt-4.1-mini: trials: 7 only candidate: gpt-6-luna passed, 0 only baseline passed, 55 both, 2 neither │ clusters: 2 only candidate: gpt-6-luna, 0 only baseline │ no conclusion (fewer than 10 clusters that changed) │ source mean 98.33% confidence range -23% to +41% (16 clusters)
+      tool_calls: mean +0.0781 (interval -0.2188 to +0.4219), median +0.0000 per scenario (5 up, 8 same, 3 down)
+      model_calls: mean +0.0156 (interval -0.3281 to +0.3594), median +0.0000 per scenario (4 up, 9 same, 3 down)
+      cost_usd: mean -0.0009 (interval -0.0011 to -0.0007), median -0.0009 per scenario (0 up, 0 same, 16 down)
+      latency_ms_per_turn: mean +386.5313 (interval -903.2188 to +1662.7031), median +1131.7500 per scenario (9 up, 0 same, 7 down)
+  candidate: claude-haiku-5.5 vs current: gpt-4.1-mini: trials: 9 only candidate: claude-haiku-5.5 passed, 0 only baseline passed, 55 both, 0 neither │ clusters: 2 only candidate: claude-haiku-5.5, 0 only baseline │ no conclusion (fewer than 10 clusters that changed) │ source mean 98.33% confidence range -21% to +97% (16 clusters)
+      tool_calls: mean +0.0156 (interval -0.5313 to +0.5469), median +0.0000 per scenario (6 up, 5 same, 5 down)
+      model_calls: mean -0.4063 (interval -0.9063 to +0.1094), median +0.0000 per scenario (2 up, 7 same, 7 down)
+      cost_usd: mean -0.0004 (interval -0.0006 to -0.0003), median -0.0004 per scenario (1 up, 0 same, 15 down)
+      latency_ms_per_turn: mean -722.5625 (interval -2242.8906 to +810.3125), median -789.7500 per scenario (6 up, 0 same, 10 down)
+  current: gpt-4.1-mini observed: 64 of 64 episodes scheduled scored │ 55 passed, 9 failed │ 16 independent sources, 16 scenarios │ 0 fresh, 64 reused
+  current again (A/A): insufficient evidence │ needs within 5.0 points of the baseline │ difference +7.8 pts │ source mean +7.8 pts, at worst -21.49 (98.33% bound) │ interval half-width 53.33 pts │ floor with more trials: ±25.86 pts with 16 independent sources
+      observed: 64 comparable pairs of 64 scheduled │ 16 independent sources, 16 scenarios │ pairs: 5 better, 0 worse, 59 same │ sources: 1 improved on every pair, 0 harmed │ 0 fresh, 64 reused │ scope: 64 end to end
+      release: not requested │ A breakdown of the run: the release decision is read on the whole run only. Conservative mean-loss product bound at a 1.67% error rate: 0 of 16 independent sources harmed and 1 improved on every pair, against a 5.0-point margin (p=0.2201). Approval needs no harmed source among at least 80 independent sources, or enough sources improved on every pair.
+      next: Add scenarios to reach 269 independent sources, with 1 trial per new case. That is 506 more episodes, a normal-approximation planning estimate with an 80% chance of separating the result from the threshold if there is no true difference. The confidence interval and the release rule are stricter, and approval still needs the release rule.
+  candidate: gpt-6-luna: insufficient evidence │ needs within 5.0 points of the baseline │ difference +10.9 pts │ source mean +10.9 pts, at worst -19.37 (98.33% bound) │ interval half-width 29.07 pts │ floor with more trials: ±25.86 pts with 16 independent sources
+      observed: 64 comparable pairs of 64 scheduled │ 16 independent sources, 16 scenarios │ pairs: 7 better, 0 worse, 57 same │ sources: 0 improved on every pair, 0 harmed │ 0 fresh, 64 reused │ scope: 64 end to end
+      release: not requested │ A breakdown of the run: the release decision is read on the whole run only. Conservative mean-loss product bound at a 1.67% error rate: 0 of 16 independent sources harmed and 0 improved on every pair, against a 5.0-point margin (p=0.4401). Approval needs no harmed source among at least 80 independent sources, or enough sources improved on every pair.
+      next: Add scenarios to reach 359 independent sources, with 1 trial per new case. That is 686 more episodes, a normal-approximation planning estimate with an 80% chance of separating the result from the threshold if there is no true difference. The confidence interval and the release rule are stricter, and approval still needs the release rule.
+  candidate: claude-haiku-5.5: insufficient evidence │ needs within 5.0 points of the baseline │ difference +14.1 pts │ source mean +14.1 pts, at worst -18.01 (98.33% bound) │ interval half-width 54.72 pts │ floor with more trials: ±25.86 pts with 16 independent sources
+      observed: 64 comparable pairs of 64 scheduled │ 16 independent sources, 16 scenarios │ pairs: 9 better, 0 worse, 55 same │ sources: 2 improved on every pair, 0 harmed │ 0 fresh, 64 reused │ scope: 64 end to end
+      release: not requested │ A breakdown of the run: the release decision is read on the whole run only. Conservative mean-loss product bound at a 1.67% error rate: 0 of 16 independent sources harmed and 2 improved on every pair, against a 5.0-point margin (p=0.1100). Approval needs no harmed source among at least 80 independent sources, or enough sources improved on every pair.
+      next: Add scenarios to reach 452 independent sources, with 1 trial per new case. That is 872 more episodes, about $0.40, a normal-approximation planning estimate with an 80% chance of separating the result from the threshold if there is no true difference. The confidence interval and the release rule are stricter, and approval still needs the release rule.
+  scope: 496 of 496 episodes ran end to end
+  release decision: abstained │ 'current again (A/A)': Conservative mean-loss product bound at a 1.67% error rate: 4 of 31 independent sources harmed and 1 improved on every pair, against a 5.0-point margin (p=1.0000). Approval needs no harmed source among at least 80 independent sources, or enough sources improved on every pair.
+  warning: current again (A/A) differs from current: gpt-4.1-mini by +1.6 points, less than the 6.5-point spread between repeat trials.
+  warning: Reused fixed-horizon data are not independent new evidence. Use --no-cache for fresh episodes.
+  html: .rsim-out/report.html
+  out:  .../examples/03-model-upgrade-noise-floor/.rsim-out
+3

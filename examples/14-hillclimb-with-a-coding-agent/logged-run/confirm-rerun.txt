@@ -1,0 +1,14 @@
+$ ./confirm.sh
+champion: candidates/c06-kind-values.toml
+== weak (openai/gpt-5-nano) plan: 12 scenarios × 2 trials │ unseen loss bound if all pairs tie: 26.46 pts; estimated resolution ±32.71 pts at 80% power if 20% change
+== weak (openai/gpt-5-nano): rsim makerspace-holdout (run_cf8e5d6095) │ 48 episodes (0 cached, 0 pruned) │ 87.44s │ $0.0644
+   baseline: 37% pass (9/24)
+   champion: 83% pass (20/24)
+   release: abstained: 'champion': Exact sign test at a 2.50% error rate: 3 of 12 independent sources improved on every pair against 0 harmed (p=0.1250). Approval needs more sources improved on every pair relative to those harmed (one-sided sign test).
+   exit 3: NOT ENOUGH EVIDENCE: this is not a pass; the held-out set cannot confirm the gain
+== strong (anthropic/claude-haiku-5.5) plan: 12 scenarios × 2 trials is too small for equal outcomes to clear a 10.0-pt margin (unseen loss bound 22.09 pts; need 29 independent scenarios and at least 10 pairs, ~122 scenarios if 20% change)
+== strong (anthropic/claude-haiku-5.5): rsim makerspace-holdout (run_1de4681dcd) │ 48 episodes (0 cached, 0 pruned) │ 24.61s │ $0.0389
+   baseline: 54% pass (13/24)
+   champion: 100% pass (24/24)
+   release: approved: Every candidate met the source rule and no critical check failed.
+   exit 0: APPROVED: rsim's release rule passed for the question in this run's [decision]

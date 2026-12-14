@@ -1,0 +1,28 @@
+# cargo-nextest configuration. `cargo xtask test` uses it; plain `cargo test` still works.
+# Docs: https://nexte.st/docs/configuration/
+
+[profile.default]
+# A test that runs this long is reported as slow; after three periods it is killed,
+# so a deadlocked test fails in 90 s and does not hang the run.
+slow-timeout = { period = "30s", terminate-after = 3 }
+fail-fast = false
+status-level = "fail"
+final-status-level = "slow"
+failure-output = "immediate-final"
+
+[profile.ci]
+fail-fast = false
+status-level = "fail"
+final-status-level = "flaky"
+
+[profile.ci.junit]
+path = "junit.xml"
+
+# Tests that send signals to process groups or wait on real one-second timers.
+# They pass alone and flake when the machine is saturated, so they run one at a time.
+[test-groups]
+timing-sensitive = { max-threads = 1 }
+
+[[profile.default.overrides]]
+filter = "test(/^sigterm::/)"
+test-group = "timing-sensitive"

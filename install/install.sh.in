@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+set -eu
+
+rsim_install() {
+  local version='@VERSION@' site='@SITE@/rsim' os arch target expected actual dir
+  case "$(uname -s)" in
+    Darwin) os=apple-darwin ;;
+    Linux) os=unknown-linux-musl ;;
+    *) echo 'rsim: this installer supports macOS and Linux' >&2; return 1 ;;
+  esac
+  case "$(uname -m)" in
+    arm64|aarch64) arch=aarch64 ;;
+    x86_64|amd64) arch=x86_64 ;;
+    *) echo 'rsim: this installer requires an arm64 or x86_64 processor' >&2; return 1 ;;
+  esac
+  target="$arch-$os"
+  case "$target" in
+@DIGESTS@
+    *) return 1 ;;
+  esac
+  dir=${RSIM_INSTALL_DIR:-"$HOME/.local/bin"}
+  mkdir -p -- "$dir"
+  [[ ! -d "$dir/rsim" ]] || { echo "rsim: $dir/rsim is a directory" >&2; return 1; }
+  tmp=$(mktemp -d "$dir/.rsim.XXXXXX")
+  trap 'rm -rf -- "$tmp"' EXIT
+  trap 'exit 1' HUP INT TERM
+  curl --proto '=https' --proto-redir '=https' -fsSL --retry 2 -o "$tmp/rsim" "$site/$version/$target/rsim"
+  if command -v sha256sum >/dev/null; then
+    actual=$(sha256sum < "$tmp/rsim")
+  else
+    actual=$(shasum -a 256 < "$tmp/rsim")
+  fi
+  [[ "${actual%% *}" = "$expected" ]] || { echo 'rsim: download failed SHA-256 verification' >&2; return 1; }
+  chmod 755 "$tmp/rsim"
+  [[ "$("$tmp/rsim" --version)" = "rsim $version" ]] || { echo 'rsim: unexpected binary version' >&2; return 1; }
+  mv -f -- "$tmp/rsim" "$dir/rsim"
+  printf 'Installed rsim %s at %s/rsim\n' "$version" "$dir"
+  case ":$PATH:" in *":$dir:"*) ;; *) printf 'Add %s to PATH to run rsim by name.\n' "$dir" ;; esac
+}
+
+rsim_install

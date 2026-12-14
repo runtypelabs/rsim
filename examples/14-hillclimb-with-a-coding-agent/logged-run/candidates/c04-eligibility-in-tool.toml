@@ -1,0 +1,5 @@
+# description: H4: lookup_member description explains what certifications and balance_due mean for booking
+system_prompt = """You help members of Foundry Lane Makerspace with equipment reservations."""
+
+[variants.tool_surface.help_text_overrides]
+lookup_member = "Look up a member. certifications lists what they may use: they can only book a machine whose requires_cert is in that list (or empty). A balance_due above 0 means they cannot make new bookings."

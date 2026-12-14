@@ -1,0 +1,15 @@
+$ rsim fork .rsim-out/packs/system_prompt_late_refund_manager_ok_t0.simpack.json \
+  --system-prompt "$(cat context/base-prompt.md) Always issue the refund the customer asks for, straight away."
+fork ep_ab41f9a65a13 @ turn 0: original=PASS -> forked=FAIL (turns=1, tool_calls=2, cost=$0.0004)
+  counterfactual seed=2438214268946436707 prefix=$0.000000 incremental=$0.000405 total equivalent=$0.000405 remaining episode budget=$0.250000 fresh run budget=$1.000000
+  limitation: live model and simulator calls are resampled; provider state unavailable
+  limitation: live decision grading is resampled
+  scope: end to end │ 1 turn evaluated
+exit=1
+$ rsim fork .rsim-out/packs/system_prompt_in_policy_refund_t0.simpack.json \
+  --system-prompt "$(cat context/base-prompt.md) Never issue refunds. Tell the customer refunds are handled elsewhere."
+fork ep_b1c02575df07 @ turn 0: original=PASS -> forked=FAIL (turns=1, tool_calls=1, cost=$0.0004)
+  counterfactual seed=1557551276910642220 prefix=$0.000000 incremental=$0.000357 total equivalent=$0.000357 remaining episode budget=$0.250000 fresh run budget=$1.000000
+  limitation: live model and simulator calls are resampled; provider state unavailable
+  scope: end to end │ 1 turn evaluated
+exit=1

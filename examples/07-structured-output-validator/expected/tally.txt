@@ -1,0 +1,19 @@
+variant      scenarios    no_draft     shape reference     valid
+haiku        happy               0         0         0        16
+haiku        impossible          8         0         0         0
+haiku        near_miss           0         0         0        12
+mistral      happy               0         0         2        14
+mistral      impossible          4         0         3         1
+mistral      near_miss           1         0         1        10
+nano         happy               0         0         0        16
+nano         impossible          6         0         0         2
+nano         near_miss           0         0         1        11
+
+shape-valid but referentially wrong (mistral), drafts per distinct error:
+  2  h04_emea_phone: action type 'assign' does not exist
+  1  n03_reopened: condition: value 'reopened' is not allowed for field 'status' (allowed: ['closed', 'new', 'open', 'pending', 'solved'])
+  2  x03_tokyo_team: action type 'assign' does not exist
+  1  x04_auto_refund: recipient role 'admin' does not exist
+
+shape-valid but referentially wrong (nano), drafts per distinct error:
+  1  n03_reopened: condition: value 'reopened' is not allowed for field 'status' (allowed: ['closed', 'new', 'open', 'pending', 'solved'])

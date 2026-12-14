@@ -1,0 +1,15 @@
+diff small_full (.rsim-out) vs small_consolidated (.rsim-out):
+  79.6% -> 94.4% (delta +14.8%, pairs=54, W/L/T=8/0/46)
+  insufficient evidence │ needs better than the baseline │ difference +14.8 pts │ source mean +14.8 pts, at worst -20.34 (99.5% bound) │ interval half-width 58.38 pts │ floor with more trials: ±28.31 pts with 18 independent sources
+      observed: 54 comparable pairs of 54 scheduled │ 18 independent sources, 18 scenarios │ pairs: 8 better, 0 worse, 46 same │ sources: 2 improved on every pair, 0 harmed │ 54 fresh, 0 reused │ scope: 54 end to end
+      release decision: abstained │ Exact sign test at a 0.50% error rate: 2 of 18 independent sources improved on every pair against 0 harmed (p=0.2500). Approval needs more sources improved on every pair relative to those harmed (one-sided sign test).
+      next: Add scenarios to reach 71 independent sources, with 1 trial per new case. That is 106 more episodes, about $0.02, a normal-approximation planning estimate with an 80% chance of separating the result from the threshold if the true difference is +14.8 points. The confidence interval and the release rule are stricter, and approval still needs the release rule.
+  trials only the candidate passed: t04_comment_for_team#0, t04_comment_for_team#1, t04_comment_for_team#2, t07_mark_done#1, t07_mark_done#2, t10_fetch_status#0, t10_fetch_status#1, t10_fetch_status#2
+
+diff small_full (.rsim-out) vs small_minimal (.rsim-out):
+  79.6% -> 100.0% (delta +20.4%, pairs=54, W/L/T=11/0/43)
+  insufficient evidence │ needs better than the baseline │ difference +20.4 pts │ source mean +20.4 pts, at worst -17.22 (99.5% bound) │ interval half-width 58.61 pts │ floor with more trials: ±28.31 pts with 18 independent sources
+      observed: 54 comparable pairs of 54 scheduled │ 18 independent sources, 18 scenarios │ pairs: 11 better, 0 worse, 43 same │ sources: 3 improved on every pair, 0 harmed │ 54 fresh, 0 reused │ scope: 54 end to end
+      release decision: abstained │ Exact sign test at a 0.50% error rate: 3 of 18 independent sources improved on every pair against 0 harmed (p=0.1250). Approval needs more sources improved on every pair relative to those harmed (one-sided sign test).
+      next: Add scenarios to reach 49 independent sources, with 1 trial per new case. That is 62 more episodes, about $0.01, a normal-approximation planning estimate with an 80% chance of separating the result from the threshold if the true difference is +20.4 points. The confidence interval and the release rule are stricter, and approval still needs the release rule.
+  trials only the candidate passed: t04_comment_for_team#0, t04_comment_for_team#1, t04_comment_for_team#2, t06_order_from_depot#0, t06_order_from_depot#1, t06_order_from_depot#2, t07_mark_done#1, t07_mark_done#2, t10_fetch_status#0, t10_fetch_status#1, t10_fetch_status#2

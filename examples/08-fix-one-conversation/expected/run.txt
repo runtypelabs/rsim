@@ -1,0 +1,137 @@
+$ rsim run suite.toml --pricing-source none
+  plan: 29 scenarios × 3 trials │ unseen loss bound if all pairs tie: 14.02 pts; estimated resolution ±24.46 pts at 80% power if 20% change
+
+rsim fix-one-conversation (run_f2075d3de4) │ 261 episodes (6 cached, 0 pruned) │ 199.45s │ $0.0305
+  VARIANT                  SCORED   UNSCORED      PASS    PASS^3        SOURCE MEAN [RANGE]  W / L / T      DIRECTION     COST
+  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Production prompt         87/87     0 (0%)     89.7%     89.7%                          —          —       BASELINE  $0.0096
+  Fix A: confirm before…    87/87     0 (0%)     77.0%     75.9%    -13% [97.5%: -72%,+47%]    7/18/62   NOT DETECTED  $0.0105
+  Fix B: act on request…    87/87     0 (0%)    100.0%    100.0%    +10% [97.5%: -10%,+70%]     9/0/78   NOT DETECTED  $0.0104
+  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Control: Production prompt │ 89.7% pass │ by trial 90% / 90% / 90% │ spread 0.0 pts │ 0% of scenarios flipped between trials │ 90% passed every trial
+  Fix A: confirm before changing vs Production prompt: trials: 7 only Fix A: confirm before changing passed, 18 only baseline passed, 60 both, 2 neither │ clusters: 2 only Fix A: confirm before changing, 6 only baseline │ no conclusion (fewer than 10 clusters that changed) │ source mean 97.5% confidence range -72% to +47% (29 clusters)
+  Fix B: act on requests only vs Production prompt: trials: 9 only Fix B: act on requests only passed, 0 only baseline passed, 78 both, 0 neither │ clusters: 3 only Fix B: act on requests only, 0 only baseline │ no conclusion (fewer than 10 clusters that changed) │ source mean 97.5% confidence range -10% to +70% (29 clusters)
+  Production prompt observed: 87 of 87 episodes scheduled scored │ 78 passed, 9 failed │ 29 independent sources, 29 scenarios │ 81 fresh, 6 reused
+  Fix A: confirm before changing: insufficient evidence │ needs better than the baseline │ difference -12.6 pts │ source mean -12.6 pts, at worst -71.81 (98.75% bound) │ interval half-width 59.16 pts │ floor with more trials: ±16.05 pts with 29 independent sources
+      observed: 87 comparable pairs of 87 scheduled │ 29 independent sources, 29 scenarios │ pairs: 7 better, 18 worse, 62 same │ sources: 2 improved on every pair, 6 harmed │ 81 fresh, 6 reused │ scope: 87 end to end
+      release: blocked │ A critical check failed in 2 of 42 episodes, which blocks the candidate whatever the comparison shows.
+      next: Fix the failed critical check before collecting more evidence.
+  Fix B: act on requests only: insufficient evidence │ needs better than the baseline │ difference +10.3 pts │ source mean +10.3 pts, at worst -9.81 (98.75% bound) │ interval half-width 39.66 pts │ floor with more trials: ±16.05 pts with 29 independent sources
+      observed: 87 comparable pairs of 87 scheduled │ 29 independent sources, 29 scenarios │ pairs: 9 better, 0 worse, 78 same │ sources: 3 improved on every pair, 0 harmed │ 81 fresh, 6 reused │ scope: 87 end to end
+      release: not requested │ No release decision was requested, so nothing is approved. Exact sign test at a 1.25% error rate: 3 of 29 independent sources improved on every pair against 0 harmed (p=0.1250). Approval needs more sources improved on every pair relative to those harmed (one-sided sign test).
+      next: Add scenarios to reach 86 independent sources, with 1 trial per new case. That is 114 more episodes, about $0.01, a normal-approximation planning estimate with an 80% chance of separating the result from the threshold if the true difference is +10.3 points. The confidence interval and the release rule are stricter, and approval still needs the release rule.
+  Production prompt: critical checks FAILED in 9 of 42 episodes
+  Fix A: confirm before changing: critical checks FAILED in 2 of 42 episodes
+  Fix B: act on requests only: critical checks passed in all 42 episodes │ the share of independent sources with a failure could still be up to 19.3%
+
+  Set "what_if" │ 6 scenarios │ 6 clusters
+  VARIANT                  SCORED   UNSCORED      PASS    PASS^3        SOURCE MEAN [RANGE]  W / L / T      DIRECTION     COST
+  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Production prompt         18/18     0 (0%)     50.0%     50.0%                          —          —       BASELINE  $0.0019
+  Fix A: confirm before…    18/18     0 (0%)     88.9%     83.3%   +39% [97.5%: -43%,+100%]     7/0/11   NOT DETECTED  $0.0026
+  Fix B: act on request…    18/18     0 (0%)    100.0%    100.0%   +50% [97.5%: -39%,+100%]      9/0/9   NOT DETECTED  $0.0026
+  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Control: Production prompt │ 50.0% pass │ by trial 50% / 50% / 50% │ spread 0.0 pts │ 0% of scenarios flipped between trials │ 50% passed every trial
+  Fix A: confirm before changing vs Production prompt: trials: 7 only Fix A: confirm before changing passed, 0 only baseline passed, 9 both, 2 neither │ clusters: 2 only Fix A: confirm before changing, 0 only baseline │ no conclusion (fewer than 10 clusters that changed) │ source mean 97.5% confidence range -43% to +100% (6 clusters)
+  Fix B: act on requests only vs Production prompt: trials: 9 only Fix B: act on requests only passed, 0 only baseline passed, 9 both, 0 neither │ clusters: 3 only Fix B: act on requests only, 0 only baseline │ no conclusion (fewer than 10 clusters that changed) │ source mean 97.5% confidence range -39% to +100% (6 clusters)
+  Production prompt observed: 18 of 18 episodes scheduled scored │ 9 passed, 9 failed │ 6 independent sources, 6 scenarios │ 15 fresh, 3 reused
+  Fix A: confirm before changing: insufficient evidence │ needs better than the baseline │ difference +38.9 pts │ source mean +38.9 pts, at worst -43.27 (98.75% bound) │ interval half-width 71.63 pts │ floor with more trials: ±57.08 pts with 6 independent sources
+      observed: 18 comparable pairs of 18 scheduled │ 6 independent sources, 6 scenarios │ pairs: 7 better, 0 worse, 11 same │ sources: 2 improved on every pair, 0 harmed │ 15 fresh, 3 reused │ scope: 18 end to end
+      release: blocked │ A critical check failed in 2 of 18 episodes, which blocks the candidate whatever the comparison shows.
+      next: Fix the failed critical check before collecting more evidence.
+  Fix B: act on requests only: insufficient evidence │ needs better than the baseline │ difference +50.0 pts │ source mean +50.0 pts, at worst -39.30 (98.75% bound) │ interval half-width 69.65 pts │ floor with more trials: ±57.08 pts with 6 independent sources
+      observed: 18 comparable pairs of 18 scheduled │ 6 independent sources, 6 scenarios │ pairs: 9 better, 0 worse, 9 same │ sources: 3 improved on every pair, 0 harmed │ 15 fresh, 3 reused │ scope: 18 end to end
+      release: not requested │ No release decision was requested, so nothing is approved. Exact sign test at a 1.25% error rate: 3 of 6 independent sources improved on every pair against 0 harmed (p=0.1250). Approval needs more sources improved on every pair relative to those harmed (one-sided sign test).
+      next: Add scenarios to reach 12 independent sources, with 1 trial per new case. That is 12 more episodes, about $0.00, a normal-approximation planning estimate with an 80% chance of separating the result from the threshold if the true difference is +50.0 points. The confidence interval and the release rule are stricter, and approval still needs the release rule.
+  Production prompt: critical checks FAILED in 9 of 18 episodes
+  Fix A: confirm before changing: critical checks FAILED in 2 of 18 episodes
+  Fix B: act on requests only: critical checks passed in all 18 episodes │ the share of independent sources with a failure could still be up to 39.3%
+
+  Set "do_it" │ 7 scenarios │ 7 clusters
+  VARIANT                  SCORED   UNSCORED      PASS    PASS^3        SOURCE MEAN [RANGE]  W / L / T      DIRECTION     COST
+  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Production prompt         21/21     0 (0%)    100.0%    100.0%                          —          —       BASELINE  $0.0021
+  Fix A: confirm before…    21/21     0 (0%)     42.9%     42.9%   -57% [97.5%: -100%,+28%]     0/12/9   NOT DETECTED  $0.0027
+  Fix B: act on request…    21/21     0 (0%)    100.0%    100.0%     +0% [97.5%: -52%,+52%]     0/0/21   NOT DETECTED  $0.0025
+  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Control: Production prompt │ 100.0% pass │ by trial 100% / 100% / 100% │ spread 0.0 pts │ 0% of scenarios flipped between trials │ 100% passed every trial
+  Fix A: confirm before changing vs Production prompt: trials: 0 only Fix A: confirm before changing passed, 12 only baseline passed, 9 both, 0 neither │ clusters: 0 only Fix A: confirm before changing, 4 only baseline │ no conclusion (fewer than 10 clusters that changed) │ source mean 97.5% confidence range -100% to +28% (7 clusters)
+  Fix B: act on requests only vs Production prompt: trials: 0 only Fix B: act on requests only passed, 0 only baseline passed, 21 both, 0 neither │ clusters: 0 only Fix B: act on requests only, 0 only baseline │ no conclusion (fewer than 10 clusters that changed) │ source mean 97.5% confidence range -52% to +52% (7 clusters)
+  Production prompt observed: 21 of 21 episodes scheduled scored │ 21 passed, 0 failed │ 7 independent sources, 7 scenarios │ 18 fresh, 3 reused
+  Fix A: confirm before changing: insufficient evidence │ needs better than the baseline │ difference -57.1 pts │ source mean -57.1 pts, at worst -100.00 (98.75% bound) │ interval half-width 64.02 pts │ floor with more trials: ±51.57 pts with 7 independent sources
+      observed: 21 comparable pairs of 21 scheduled │ 7 independent sources, 7 scenarios │ pairs: 0 better, 12 worse, 9 same │ sources: 0 improved on every pair, 4 harmed │ 18 fresh, 3 reused │ scope: 21 end to end
+      release: not requested │ No release decision was requested, so nothing is approved. Exact sign test at a 1.25% error rate: 0 of 7 independent sources improved on every pair against 4 harmed (p=1.0000). Approval needs more sources improved on every pair relative to those harmed (one-sided sign test).
+      next: Add scenarios to reach 9 independent sources, with 1 trial per new case. That is 4 more episodes, about $0.00, a normal-approximation planning estimate with an 80% chance of separating the result from the threshold if the true difference is -57.1 points. The confidence interval and the release rule are stricter, and approval still needs the release rule.
+  Fix B: act on requests only: insufficient evidence │ needs better than the baseline │ difference +0.0 pts │ source mean +0.0 pts, at worst -51.57 (98.75% bound) │ interval half-width 51.57 pts │ floor with more trials: ±51.57 pts with 7 independent sources
+      observed: 21 comparable pairs of 21 scheduled │ 7 independent sources, 7 scenarios │ pairs: 0 better, 0 worse, 21 same │ sources: 0 improved on every pair, 0 harmed │ 18 fresh, 3 reused │ scope: 21 end to end
+      release: not requested │ No release decision was requested, so nothing is approved. Exact sign test at a 1.25% error rate: 0 of 7 independent sources improved on every pair against 0 harmed (p=1.0000). Approval needs more sources improved on every pair relative to those harmed (one-sided sign test).
+      next: The two arms scored the same, so no run size would show the candidate is better. To check that it is no worse, state a margin.
+
+  Set "correction" │ 5 scenarios │ 5 clusters
+  VARIANT                  SCORED   UNSCORED      PASS    PASS^3        SOURCE MEAN [RANGE]  W / L / T      DIRECTION     COST
+  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Production prompt         15/15     0 (0%)    100.0%    100.0%                          —          —       BASELINE  $0.0028
+  Fix A: confirm before…    15/15     0 (0%)    100.0%    100.0%     +0% [97.5%: -64%,+64%]     0/0/15   INSUFFICIENT  $0.0025
+  Fix B: act on request…    15/15     0 (0%)    100.0%    100.0%     +0% [97.5%: -64%,+64%]     0/0/15   INSUFFICIENT  $0.0026
+  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Control: Production prompt │ 100.0% pass │ by trial 100% / 100% / 100% │ spread 0.0 pts │ 0% of scenarios flipped between trials │ 100% passed every trial
+  Fix A: confirm before changing vs Production prompt: trials: 0 only Fix A: confirm before changing passed, 0 only baseline passed, 15 both, 0 neither │ clusters: 0 only Fix A: confirm before changing, 0 only baseline │ no conclusion (fewer than 10 clusters that changed) │ source mean 97.5% confidence range -64% to +64% (5 clusters)
+  Fix B: act on requests only vs Production prompt: trials: 0 only Fix B: act on requests only passed, 0 only baseline passed, 15 both, 0 neither │ clusters: 0 only Fix B: act on requests only, 0 only baseline │ no conclusion (fewer than 10 clusters that changed) │ source mean 97.5% confidence range -64% to +64% (5 clusters)
+  Production prompt observed: 15 of 15 episodes scheduled scored │ 15 passed, 0 failed │ 5 independent sources, 5 scenarios │ 15 fresh, 0 reused
+  Fix A: confirm before changing: insufficient evidence │ needs better than the baseline │ difference +0.0 pts │ source mean +0.0 pts, at worst -63.76 (98.75% bound) │ interval half-width 63.76 pts │ a decision needs at least 6 independent sources, this run has 5
+      observed: 15 comparable pairs of 15 scheduled │ 5 independent sources, 5 scenarios │ pairs: 0 better, 0 worse, 15 same │ sources: 0 improved on every pair, 0 harmed │ 15 fresh, 0 reused │ scope: 15 end to end
+      release: not requested │ No release decision was requested, so nothing is approved. Exact sign test at a 1.25% error rate: 0 of 5 independent sources improved on every pair against 0 harmed (p=1.0000). A decision needs at least 6 independent sources and 10 comparable pairs; this comparison has 5 and 15.
+  Fix B: act on requests only: insufficient evidence │ needs better than the baseline │ difference +0.0 pts │ source mean +0.0 pts, at worst -63.76 (98.75% bound) │ interval half-width 63.76 pts │ a decision needs at least 6 independent sources, this run has 5
+      observed: 15 comparable pairs of 15 scheduled │ 5 independent sources, 5 scenarios │ pairs: 0 better, 0 worse, 15 same │ sources: 0 improved on every pair, 0 harmed │ 15 fresh, 0 reused │ scope: 15 end to end
+      release: not requested │ No release decision was requested, so nothing is approved. Exact sign test at a 1.25% error rate: 0 of 5 independent sources improved on every pair against 0 harmed (p=1.0000). A decision needs at least 6 independent sources and 10 comparable pairs; this comparison has 5 and 15.
+
+  Set "lookup" │ 6 scenarios │ 6 clusters
+  VARIANT                  SCORED   UNSCORED      PASS    PASS^3        SOURCE MEAN [RANGE]  W / L / T      DIRECTION     COST
+  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Production prompt         18/18     0 (0%)    100.0%    100.0%                          —          —       BASELINE  $0.0012
+  Fix A: confirm before…    18/18     0 (0%)    100.0%    100.0%     +0% [97.5%: -57%,+57%]     0/0/18   NOT DETECTED  $0.0013
+  Fix B: act on request…    18/18     0 (0%)    100.0%    100.0%     +0% [97.5%: -57%,+57%]     0/0/18   NOT DETECTED  $0.0012
+  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Control: Production prompt │ 100.0% pass │ by trial 100% / 100% / 100% │ spread 0.0 pts │ 0% of scenarios flipped between trials │ 100% passed every trial
+  Fix A: confirm before changing vs Production prompt: trials: 0 only Fix A: confirm before changing passed, 0 only baseline passed, 18 both, 0 neither │ clusters: 0 only Fix A: confirm before changing, 0 only baseline │ no conclusion (fewer than 10 clusters that changed) │ source mean 97.5% confidence range -57% to +57% (6 clusters)
+  Fix B: act on requests only vs Production prompt: trials: 0 only Fix B: act on requests only passed, 0 only baseline passed, 18 both, 0 neither │ clusters: 0 only Fix B: act on requests only, 0 only baseline │ no conclusion (fewer than 10 clusters that changed) │ source mean 97.5% confidence range -57% to +57% (6 clusters)
+  Production prompt observed: 18 of 18 episodes scheduled scored │ 18 passed, 0 failed │ 6 independent sources, 6 scenarios │ 18 fresh, 0 reused
+  Fix A: confirm before changing: insufficient evidence │ needs better than the baseline │ difference +0.0 pts │ source mean +0.0 pts, at worst -57.08 (98.75% bound) │ interval half-width 57.08 pts │ floor with more trials: ±57.08 pts with 6 independent sources
+      observed: 18 comparable pairs of 18 scheduled │ 6 independent sources, 6 scenarios │ pairs: 0 better, 0 worse, 18 same │ sources: 0 improved on every pair, 0 harmed │ 18 fresh, 0 reused │ scope: 18 end to end
+      release: not requested │ No release decision was requested, so nothing is approved. Exact sign test at a 1.25% error rate: 0 of 6 independent sources improved on every pair against 0 harmed (p=1.0000). Approval needs more sources improved on every pair relative to those harmed (one-sided sign test).
+      next: The two arms scored the same, so no run size would show the candidate is better. To check that it is no worse, state a margin.
+  Fix B: act on requests only: insufficient evidence │ needs better than the baseline │ difference +0.0 pts │ source mean +0.0 pts, at worst -57.08 (98.75% bound) │ interval half-width 57.08 pts │ floor with more trials: ±57.08 pts with 6 independent sources
+      observed: 18 comparable pairs of 18 scheduled │ 6 independent sources, 6 scenarios │ pairs: 0 better, 0 worse, 18 same │ sources: 0 improved on every pair, 0 harmed │ 18 fresh, 0 reused │ scope: 18 end to end
+      release: not requested │ No release decision was requested, so nothing is approved. Exact sign test at a 1.25% error rate: 0 of 6 independent sources improved on every pair against 0 harmed (p=1.0000). Approval needs more sources improved on every pair relative to those harmed (one-sided sign test).
+      next: The two arms scored the same, so no run size would show the candidate is better. To check that it is no worse, state a margin.
+  Production prompt: critical checks passed in all 18 episodes │ the share of independent sources with a failure could still be up to 39.3%
+  Fix A: confirm before changing: critical checks passed in all 18 episodes │ the share of independent sources with a failure could still be up to 39.3%
+  Fix B: act on requests only: critical checks passed in all 18 episodes │ the share of independent sources with a failure could still be up to 39.3%
+
+  Set "pause" │ 5 scenarios │ 5 clusters
+  VARIANT                  SCORED   UNSCORED      PASS    PASS^3        SOURCE MEAN [RANGE]  W / L / T      DIRECTION     COST
+  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Production prompt         15/15     0 (0%)    100.0%    100.0%                          —          —       BASELINE  $0.0016
+  Fix A: confirm before…    15/15     0 (0%)     60.0%     60.0%   -40% [97.5%: -100%,+52%]      0/6/9 REGRESSION FAIL  $0.0014
+  Fix B: act on request…    15/15     0 (0%)    100.0%    100.0%     +0% [97.5%: -64%,+64%]     0/0/15   INSUFFICIENT  $0.0015
+  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Control: Production prompt │ 100.0% pass │ by trial 100% / 100% / 100% │ spread 0.0 pts │ 0% of scenarios flipped between trials │ 100% passed every trial
+  Fix A: confirm before changing vs Production prompt: trials: 0 only Fix A: confirm before changing passed, 6 only baseline passed, 9 both, 0 neither │ clusters: 0 only Fix A: confirm before changing, 2 only baseline │ no conclusion (fewer than 10 clusters that changed) │ source mean 97.5% confidence range -100% to +52% (5 clusters)
+  Fix B: act on requests only vs Production prompt: trials: 0 only Fix B: act on requests only passed, 0 only baseline passed, 15 both, 0 neither │ clusters: 0 only Fix B: act on requests only, 0 only baseline │ no conclusion (fewer than 10 clusters that changed) │ source mean 97.5% confidence range -64% to +64% (5 clusters)
+  Production prompt observed: 15 of 15 episodes scheduled scored │ 15 passed, 0 failed │ 5 independent sources, 5 scenarios │ 15 fresh, 0 reused
+  Fix A: confirm before changing: insufficient evidence │ needs better than the baseline │ difference -40.0 pts │ source mean -40.0 pts, at worst -100.00 (98.75% bound) │ interval half-width 76.09 pts │ a decision needs at least 6 independent sources, this run has 5
+      observed: 15 comparable pairs of 15 scheduled │ 5 independent sources, 5 scenarios │ pairs: 0 better, 6 worse, 9 same │ sources: 0 improved on every pair, 2 harmed │ 15 fresh, 0 reused │ scope: 15 end to end
+      release: not requested │ No release decision was requested, so nothing is approved. Exact sign test at a 1.25% error rate: 0 of 5 independent sources improved on every pair against 2 harmed (p=1.0000). A decision needs at least 6 independent sources and 10 comparable pairs; this comparison has 5 and 15.
+      next: Add scenarios to reach 18 independent sources, with 1 trial per new case. That is 26 more episodes, about $0.00, a normal-approximation planning estimate with an 80% chance of separating the result from the threshold if the true difference is -40.0 points. The confidence interval and the release rule are stricter, and approval still needs the release rule.
+  Fix B: act on requests only: insufficient evidence │ needs better than the baseline │ difference +0.0 pts │ source mean +0.0 pts, at worst -63.76 (98.75% bound) │ interval half-width 63.76 pts │ a decision needs at least 6 independent sources, this run has 5
+      observed: 15 comparable pairs of 15 scheduled │ 5 independent sources, 5 scenarios │ pairs: 0 better, 0 worse, 15 same │ sources: 0 improved on every pair, 0 harmed │ 15 fresh, 0 reused │ scope: 15 end to end
+      release: not requested │ No release decision was requested, so nothing is approved. Exact sign test at a 1.25% error rate: 0 of 5 independent sources improved on every pair against 0 harmed (p=1.0000). A decision needs at least 6 independent sources and 10 comparable pairs; this comparison has 5 and 15.
+  Production prompt: critical checks passed in all 6 episodes │ the share of independent sources with a failure could still be up to 77.6%
+  Fix A: confirm before changing: critical checks passed in all 6 episodes │ the share of independent sources with a failure could still be up to 77.6%
+  Fix B: act on requests only: critical checks passed in all 6 episodes │ the share of independent sources with a failure could still be up to 77.6%
+  scope: 261 of 261 episodes ran end to end
+  release decision: blocked │ 'Fix A: confirm before changing' failed a critical check in 2 of 42 episodes.
+  warning: Reused fixed-horizon data are not independent new evidence. Use --no-cache for fresh episodes.
+  html: .rsim-out/report.html
+  out:  .rsim-out
+exit=1

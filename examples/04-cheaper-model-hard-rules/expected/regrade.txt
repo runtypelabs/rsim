@@ -1,0 +1,4 @@
+$ rsim regrade .rsim-out --checks checks.toml --scenario customer_names_partner
+9 saved episodes │ 1 changed │ 3 failed │ 0 unscored │ 0 target calls
+Judge: 0 cached │ 27 evaluated │ $0.001147 estimated (excludes external checks)
+  haiku / customer_names_partner#2: FAIL (0.750) → PASS (1.000)

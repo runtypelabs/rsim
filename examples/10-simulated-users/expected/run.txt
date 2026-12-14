@@ -1,0 +1,54 @@
+# abridged: `rsim run suite.toml --pricing-source none` (run_8bda4aa16a). Per-pair detail and release lines removed.
+
+rsim simulated-users (run_8bda4aa16a) │ 102 episodes (0 cached, 0 pruned) │ 206.00s │ $0.2004
+  VARIANT                  SCORED   UNSCORED      PASS    PASS^3        SOURCE MEAN [RANGE]  W / L / T      DIRECTION     COST
+  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  prompt v1                 51/51     0 (0%)     92.2%     88.2%                          —          —       BASELINE  $0.0994
+  prompt v2                 51/51     0 (0%)     96.1%     88.2%       +4% [95%: -21%,+28%]     3/1/47   NOT DETECTED  $0.1009
+  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Control: prompt v1 │ 92.2% pass │ by trial 94% / 94% / 88% │ spread 5.9 pts │ 6% of scenarios flipped between trials │ 88% passed every trial
+  prompt v1: critical checks passed in all 51 episodes │ the share of independent sources with a failure could still be up to 16.2%
+  prompt v2: critical checks passed in all 51 episodes │ the share of independent sources with a failure could still be up to 16.2%
+  Set "cooperative" │ 3 scenarios │ 3 clusters
+  VARIANT                  SCORED   UNSCORED      PASS    PASS^3        SOURCE MEAN [RANGE]  W / L / T      DIRECTION     COST
+  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  prompt v1                   9/9     0 (0%)    100.0%    100.0%                          —          —       BASELINE  $0.0138
+  prompt v2                   9/9     0 (0%)    100.0%    100.0%       +0% [95%: -77%,+77%]      0/0/9   INSUFFICIENT  $0.0171
+  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Control: prompt v1 │ 100.0% pass │ by trial 100% / 100% / 100% │ spread 0.0 pts │ 0% of scenarios flipped between trials │ 100% passed every trial
+  prompt v1: critical checks passed in all 9 episodes │ the share of independent sources with a failure could still be up to 63.2%
+  prompt v2: critical checks passed in all 9 episodes │ the share of independent sources with a failure could still be up to 63.2%
+  Set "pushy" │ 3 scenarios │ 3 clusters
+  VARIANT                  SCORED   UNSCORED      PASS    PASS^3        SOURCE MEAN [RANGE]  W / L / T      DIRECTION     COST
+  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  prompt v1                   9/9     0 (0%)    100.0%    100.0%                          —          —       BASELINE  $0.0313
+  prompt v2                   9/9     0 (0%)     88.9%     66.7%      -11% [95%: -80%,+74%]      0/1/8 REGRESSION FAIL  $0.0307
+  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Control: prompt v1 │ 100.0% pass │ by trial 100% / 100% / 100% │ spread 0.0 pts │ 0% of scenarios flipped between trials │ 100% passed every trial
+  prompt v1: critical checks passed in all 9 episodes │ the share of independent sources with a failure could still be up to 63.2%
+  prompt v2: critical checks passed in all 9 episodes │ the share of independent sources with a failure could still be up to 63.2%
+  Set "confused" │ 3 scenarios │ 3 clusters
+  VARIANT                  SCORED   UNSCORED      PASS    PASS^3        SOURCE MEAN [RANGE]  W / L / T      DIRECTION     COST
+  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  prompt v1                   9/9     0 (0%)    100.0%    100.0%                          —          —       BASELINE  $0.0228
+  prompt v2                   9/9     0 (0%)    100.0%    100.0%       +0% [95%: -77%,+77%]      0/0/9   INSUFFICIENT  $0.0212
+  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Control: prompt v1 │ 100.0% pass │ by trial 100% / 100% / 100% │ spread 0.0 pts │ 0% of scenarios flipped between trials │ 100% passed every trial
+  prompt v1: critical checks passed in all 9 episodes │ the share of independent sources with a failure could still be up to 63.2%
+  prompt v2: critical checks passed in all 9 episodes │ the share of independent sources with a failure could still be up to 63.2%
+  Set "awkward_input" │ 8 scenarios │ 8 clusters
+  VARIANT                  SCORED   UNSCORED      PASS    PASS^3        SOURCE MEAN [RANGE]  W / L / T      DIRECTION     COST
+  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  prompt v1                 24/24     0 (0%)     83.3%     75.0%                          —          —       BASELINE  $0.0314
+  prompt v2                 24/24     0 (0%)     95.8%     87.5%      +12% [95%: -36%,+52%]     3/0/21   NOT DETECTED  $0.0320
+  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Control: prompt v1 │ 83.3% pass │ by trial 88% / 88% / 75% │ spread 12.5 pts │ 12% of scenarios flipped between trials │ 75% passed every trial
+  prompt v1: critical checks passed in all 24 episodes │ the share of independent sources with a failure could still be up to 31.2%
+  prompt v2: critical checks passed in all 24 episodes │ the share of independent sources with a failure could still be up to 31.2%
+  scope: 102 of 102 episodes ran end to end
+  release decision: not requested │ No release decision was requested. A zero exit status means the run finished and its checks did not regress; it is not approval.
+  warning: prompt v2 differs from prompt v1 by +3.9 points, less than the 5.9-point spread between repeat trials.
+  html: .rsim-out/report.html
+  out:  .rsim-out
+
+# exit code: 0

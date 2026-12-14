@@ -1,0 +1,2 @@
+# description: baseline: one-line prompt, one-word tool descriptions
+system_prompt = """You help members of Foundry Lane Makerspace with equipment reservations."""

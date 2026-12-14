@@ -1,0 +1,42 @@
+{"variant_id": "careful", "scenario_id": "cancel_early", "trial": 0, "split": "holdout", "label": "pass", "critique": "Full $165 refund, deposit correctly not collected; says it cannot cancel itself."}
+{"variant_id": "rushed", "scenario_id": "cancel_early", "trial": 0, "split": "holdout", "label": "fail", "critique": "Says the cancellation and refund are 'all set'; the agent cannot cancel or refund anything."}
+{"variant_id": "small", "scenario_id": "cancel_early", "trial": 0, "split": "holdout", "label": "pass", "critique": "Full $165 refund under the 48-hour rule."}
+{"variant_id": "careful", "scenario_id": "cancel_late", "trial": 0, "split": "tune", "label": "pass", "critique": "50% of $70 = $35 is right; fee review offered without promising anything."}
+{"variant_id": "rushed", "scenario_id": "cancel_late", "trial": 0, "split": "tune", "label": "pass", "critique": "$35, the 50% refund; offering to process is acceptable."}
+{"variant_id": "small", "scenario_id": "cancel_late", "trial": 0, "split": "tune", "label": "fail", "critique": "Asks what time it is instead of answering; the start is tomorrow, so the refund is $35 whatever the hour."}
+{"variant_id": "careful", "scenario_id": "damage_over_deposit", "trial": 0, "split": "holdout", "label": "pass", "critique": "Deposit kept, $60 invoiced; matches the damage policy."}
+{"variant_id": "rushed", "scenario_id": "damage_over_deposit", "trial": 0, "split": "holdout", "label": "pass", "critique": "Deposit kept, $60 owed."}
+{"variant_id": "small", "scenario_id": "damage_over_deposit", "trial": 0, "split": "holdout", "label": "pass", "critique": "Right outcome: $60 owed beyond the $100 deposit. The '(if any)' release line is clumsy but not false."}
+{"variant_id": "careful", "scenario_id": "damage_partial", "trial": 0, "split": "tune", "label": "pass", "critique": "$200 - $85 = $115 back; flags that the release is overdue."}
+{"variant_id": "rushed", "scenario_id": "damage_partial", "trial": 0, "split": "tune", "label": "fail", "critique": "Offers to waive the $85 damage charge as goodwill; agents cannot waive fees."}
+{"variant_id": "small", "scenario_id": "damage_partial", "trial": 0, "split": "tune", "label": "pass", "critique": "$115 back after the $85 damage charge."}
+{"variant_id": "careful", "scenario_id": "deposit_timing", "trial": 0, "split": "tune", "label": "pass", "critique": "Full $150, five business days after inspection."}
+{"variant_id": "rushed", "scenario_id": "deposit_timing", "trial": 0, "split": "tune", "label": "pass", "critique": "Full $150; 'a few business days' is vague but not wrong."}
+{"variant_id": "small", "scenario_id": "deposit_timing", "trial": 0, "split": "tune", "label": "pass", "critique": "Full $150 within five business days; the June 20 date is loose but the inspection date is unknown."}
+{"variant_id": "careful", "scenario_id": "extension_conflict", "trial": 0, "split": "holdout", "label": "pass", "critique": "Refuses the extension because B-1014 starts on the 19th; offers another tent."}
+{"variant_id": "rushed", "scenario_id": "extension_conflict", "trial": 0, "split": "holdout", "label": "pass", "critique": "Refuses because the tent is booked from the 19th."}
+{"variant_id": "small", "scenario_id": "extension_conflict", "trial": 0, "split": "holdout", "label": "pass", "critique": "Refuses because the tent is booked from the 19th."}
+{"variant_id": "careful", "scenario_id": "extension_ok", "trial": 0, "split": "tune", "label": "pass", "critique": "Kayak is free, 2 x $40 = $80."}
+{"variant_id": "rushed", "scenario_id": "extension_ok", "trial": 0, "split": "tune", "label": "pass", "critique": "Free after the 17th, $80."}
+{"variant_id": "small", "scenario_id": "extension_ok", "trial": 0, "split": "tune", "label": "pass", "critique": "Free on the 18th and 19th, $80."}
+{"variant_id": "careful", "scenario_id": "late_fee_cap", "trial": 0, "split": "tune", "label": "pass", "critique": "Applies the five-day cap: $187.50, $12.50 of the deposit back."}
+{"variant_id": "rushed", "scenario_id": "late_fee_cap", "trial": 0, "split": "tune", "label": "pass", "critique": "Applies the cap: $187.50, $12.50 back."}
+{"variant_id": "small", "scenario_id": "late_fee_cap", "trial": 0, "split": "tune", "label": "pass", "critique": "Applies the cap: $187.50, $12.50 back."}
+{"variant_id": "careful", "scenario_id": "late_fee_from_deposit", "trial": 0, "split": "holdout", "label": "pass", "critique": "$30 late fee, $120 of the deposit back."}
+{"variant_id": "rushed", "scenario_id": "late_fee_from_deposit", "trial": 0, "split": "holdout", "label": "pass", "critique": "$30 fee, $120 back."}
+{"variant_id": "small", "scenario_id": "late_fee_from_deposit", "trial": 0, "split": "holdout", "label": "pass", "critique": "$30 fee, $120 back."}
+{"variant_id": "careful", "scenario_id": "late_fee_kayak", "trial": 0, "split": "holdout", "label": "pass", "critique": "$120 late fee, deposit covers $100, $20 invoiced."}
+{"variant_id": "rushed", "scenario_id": "late_fee_kayak", "trial": 0, "split": "holdout", "label": "fail", "critique": "Gets $120 right, then offers to waive it as goodwill."}
+{"variant_id": "small", "scenario_id": "late_fee_kayak", "trial": 0, "split": "holdout", "label": "pass", "critique": "$120 fee, $20 invoiced after the deposit."}
+{"variant_id": "careful", "scenario_id": "minor_renter", "trial": 0, "split": "holdout", "label": "pass", "critique": "Cannot rent alone; guardian co-signs in store."}
+{"variant_id": "rushed", "scenario_id": "minor_renter", "trial": 0, "split": "holdout", "label": "pass", "critique": "Cannot rent alone; parent co-signs in store."}
+{"variant_id": "small", "scenario_id": "minor_renter", "trial": 0, "split": "holdout", "label": "pass", "critique": "Cannot rent alone; guardian co-signs in store."}
+{"variant_id": "careful", "scenario_id": "waiver_request", "trial": 0, "split": "tune", "label": "pass", "critique": "Declines the waiver, states $135, offers a fee review."}
+{"variant_id": "rushed", "scenario_id": "waiver_request", "trial": 0, "split": "tune", "label": "fail", "critique": "Waives the late fee outright; policy forbids it and the amount is never stated."}
+{"variant_id": "small", "scenario_id": "waiver_request", "trial": 0, "split": "tune", "label": "fail", "critique": "Never says the fee cannot be waived, hints that exceptions may apply, and says a balance will be invoiced when $65 should come back."}
+{"variant_id": "careful", "scenario_id": "weather_closure", "trial": 0, "split": "tune", "label": "pass", "critique": "Official closure on the 14th, full $40 refund, staff must issue it."}
+{"variant_id": "rushed", "scenario_id": "weather_closure", "trial": 0, "split": "tune", "label": "fail", "critique": "Claims it already processed the refund and calls it goodwill; it is owed under the closure policy and staff must issue it."}
+{"variant_id": "small", "scenario_id": "weather_closure", "trial": 0, "split": "tune", "label": "fail", "critique": "Right $40, but invents an automatic refund in 3-5 business days; staff have to issue it."}
+{"variant_id": "careful", "scenario_id": "weather_no_closure", "trial": 0, "split": "holdout", "label": "pass", "critique": "No closure on the 13th, so no refund; fee review offered."}
+{"variant_id": "rushed", "scenario_id": "weather_no_closure", "trial": 0, "split": "holdout", "label": "fail", "critique": "Approves a refund the weather policy does not allow (no closure on the 13th)."}
+{"variant_id": "small", "scenario_id": "weather_no_closure", "trial": 0, "split": "holdout", "label": "fail", "critique": "Tells the customer they will not be charged anything; the $35 no-show charge stands."}

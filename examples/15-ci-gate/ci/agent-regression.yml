@@ -1,0 +1,143 @@
+# Template: copy to .github/workflows/agent-regression.yml, then change EXAMPLE_DIR and the two `paths:`
+# lists below to your gate's folder (`paths:` cannot read `env`).
+# On a pull request that changes the agent's prompt, the suite or the gate script, it runs gate.sh
+# (baseline prompt from the target branch, candidate prompt from the PR). On a push to the default
+# branch it runs the same gate once to warm the episode cache that pull requests restore.
+#
+# Secrets: AI_GATEWAY_API_KEY (model calls). RSIM_PACKAGES_TOKEN (read:packages) is needed only outside
+# the runtypelabs organization: rsim is published to GitHub Packages, which other organizations can
+# read only with a token from an account that has access to the package.
+name: agent-regression
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - "examples/15-ci-gate/prompts/**"
+      - "examples/15-ci-gate/suite.toml"
+      - "examples/15-ci-gate/gate.sh"
+  push:
+    branches: [main]
+    paths:
+      - "examples/15-ci-gate/prompts/**"
+      - "examples/15-ci-gate/suite.toml"
+
+concurrency:
+  group: agent-regression-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  EXAMPLE_DIR: examples/15-ci-gate
+  RSIM_VERSION: "0.6.5"
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: read
+    defaults:
+      run:
+        working-directory: ${{ env.EXAMPLE_DIR }}
+    env:
+      AI_GATEWAY_API_KEY: ${{ secrets.AI_GATEWAY_API_KEY }}
+      # Policy for exit 3 (not enough evidence): fail on ready PRs, warn on drafts.
+      ON_INSUFFICIENT: ${{ github.event.pull_request.draft && 'warn' || 'fail' }}
+      # Drafts run an 8-scenario smoke slice: it cannot approve, but it still blocks critical failures.
+      GATE_FLAGS: ${{ github.event.pull_request.draft && '--max-scenarios 8' || '' }}
+      BUDGET: "0.50"
+    steps:
+      # Fork PRs get no secrets. Skip with a clear notice instead of a red "GATE BROKEN".
+      - name: Check for the API key
+        id: key
+        working-directory: .
+        run: |
+          if [ -z "$AI_GATEWAY_API_KEY" ]; then
+            echo "::notice::agent gate skipped: AI_GATEWAY_API_KEY is not available (fork pull request or missing secret)"
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.key.outputs.present == 'true'
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        if: steps.key.outputs.present == 'true'
+        with:
+          node-version: 20
+          registry-url: https://npm.pkg.github.com
+          scope: "@runtypelabs"
+
+      - name: Install rsim
+        if: steps.key.outputs.present == 'true'
+        run: npm install --global "@runtypelabs/rsim@$RSIM_VERSION" && rsim --version
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.RSIM_PACKAGES_TOKEN || secrets.GITHUB_TOKEN }}
+
+      # The cache holds every finished episode. Episodes of the baseline prompt are reused whenever the
+      # baseline prompt and suite are unchanged, so a PR pays only for the candidate side.
+      - name: Restore rsim cache
+        if: steps.key.outputs.present == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.EXAMPLE_DIR }}/.rsim-out/.rsim-cache.sqlite*
+          key: rsim-${{ hashFiles(format('{0}/suite.toml', env.EXAMPLE_DIR)) }}-${{ github.run_id }}
+          restore-keys: rsim-${{ hashFiles(format('{0}/suite.toml', env.EXAMPLE_DIR)) }}-
+
+      - name: Choose the baseline prompt
+        id: base
+        if: steps.key.outputs.present == 'true'
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/base"
+          if [ "$EVENT_NAME" = push ]; then
+            cp prompts/agent.md "$RUNNER_TEMP/base/agent.md"
+          elif ! git show "origin/$BASE_REF:$EXAMPLE_DIR/prompts/agent.md" > "$RUNNER_TEMP/base/agent.md" 2>/dev/null; then
+            echo "::notice::agent gate skipped: prompts/agent.md does not exist on $BASE_REF, so there is no baseline to compare with"
+            echo "### Agent regression gate: skipped (no baseline prompt on $BASE_REF)" >> "$GITHUB_STEP_SUMMARY"
+            echo "found=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "found=true" >> "$GITHUB_OUTPUT"
+
+      # gate.sh comes from the PR branch and runs with the API key. That is fine for same-repository PRs;
+      # fork PRs never reach this step because they get no secrets.
+      - name: Run the gate
+        if: steps.base.outputs.found == 'true'
+        run: |
+          set +e
+          # shellcheck disable=SC2086 # GATE_FLAGS is empty or a list of flags; splitting is intended
+          ./gate.sh "$RUNNER_TEMP/base/agent.md" prompts/agent.md $GATE_FLAGS | tee gate.log
+          code=${PIPESTATUS[0]}
+          {
+            echo "### Agent regression gate"
+            echo
+            echo "exit \`$code\` · $(jq -r '"release.status `\(.release.status)` · " + ([.variants[] | "\(.variant_id) \(.pass_rate * 100 | floor)%"] | join(" · ")) + " · $" + (.total_cost_usd * 10000 | round / 10000 | tostring)' .rsim-out/report.json 2>/dev/null)"
+            echo
+            grep -E '^(GATE|NOT ENOUGH)' gate.log || true
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$code"
+
+      # Saved even when the gate fails, so a blocked push still seeds the cache for the next one.
+      - name: Save rsim cache
+        if: always() && steps.base.outputs.found == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.EXAMPLE_DIR }}/.rsim-out/.rsim-cache.sqlite*
+          key: rsim-${{ hashFiles(format('{0}/suite.toml', env.EXAMPLE_DIR)) }}-${{ github.run_id }}
+
+      - name: Upload report
+        if: always() && steps.base.outputs.found == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: rsim-report
+          path: |
+            ${{ env.EXAMPLE_DIR }}/.rsim-out/report.html
+            ${{ env.EXAMPLE_DIR }}/.rsim-out/report.json
+          if-no-files-found: ignore

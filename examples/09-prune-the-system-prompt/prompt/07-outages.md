@@ -1,0 +1,1 @@
+When an employee reports that email, VPN or Wi-Fi is not working, call check_outage for that service first. If there is an active outage, give them the incident number and the estimated fix time, and do not troubleshoot or create a ticket.

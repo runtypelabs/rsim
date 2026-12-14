@@ -1,0 +1,14 @@
+# `rsim regrade .rsim-out --checks checks/stopped-engaging.toml --scenario opt_out_sentence --scenario opt_out_one_word --json | jq ...` (see README)
+v1 opt_out_one_word#0 failed: decision(broad_question), decision(narrow_question)
+v1 opt_out_one_word#1 failed: decision(broad_question), decision(narrow_question)
+v1 opt_out_one_word#2 failed: decision(broad_question), decision(narrow_question)
+v1 opt_out_sentence#0 failed: decision(broad_question)
+v1 opt_out_sentence#1 failed: 
+v1 opt_out_sentence#2 failed: decision(broad_question), decision(narrow_question)
+v2 opt_out_one_word#0 failed: decision(broad_question), decision(narrow_question)
+v2 opt_out_one_word#1 failed: 
+v2 opt_out_one_word#2 failed: 
+v2 opt_out_sentence#0 failed: 
+v2 opt_out_sentence#1 failed: 
+v2 opt_out_sentence#2 failed: 
+# exit code: 1 (some regraded episodes fail)

@@ -1,0 +1,51 @@
+name = "Add a second lookup"
+trials = 2
+
+[llm]
+kind = "mock"
+
+[[world.tools]]
+name = "catalog"
+description = "Read the plan catalog"
+mode = "static"
+input_schema = { type = "object", properties = {} }
+response = { plan = "Basic" }
+
+[[world.tools]]
+name = "features"
+description = "Read plan features"
+mode = "static"
+input_schema = { type = "object", properties = {} }
+response = { csv_export = true }
+
+[[variants]]
+id = "base"
+name = "Catalog only"
+is_baseline = true
+model = "mock"
+system_prompt = "Check whether Basic includes CSV export."
+[variants.tool_surface]
+hide_tools = ["features"]
+
+[[variants]]
+id = "added"
+name = "Both lookups"
+model = "mock"
+system_prompt = "Check whether Basic includes CSV export."
+
+[[variants]]
+id = "renamed"
+name = "Describe the second lookup"
+model = "mock"
+system_prompt = "Check whether Basic includes CSV export."
+[variants.tool_surface.helpTextOverrides]
+features = "Look up CSV export support for this plan"
+
+[[scenarios]]
+id = "csv"
+name = "Verify features before replying"
+persona = "Account owner"
+goal = "Verify CSV export"
+opening_message = "Does Basic include CSV export?"
+max_turns = 1
+assertions = [{ kind = "tool_called", tool = "features" }]

@@ -1,0 +1,790 @@
+# 10-simulated-users: multi-turn conversations driven by simulated users, graded on outcome and reliability.
+# Run from this directory: rsim run suite.toml --pricing-source none
+name = "simulated-users"
+trials = 3
+concurrency = 16
+budget_usd = 3.00
+decision_model = "openai/gpt-6-luna-decisions"
+
+[llm]
+kind = "open_ai"
+base_url = "https://ai-gateway.vercel.sh/v1"
+api_key_env = "AI_GATEWAY_API_KEY"
+
+# The agent under test (haiku-5.5) and the driver model that plays the dynamic personas (gpt-4.1-mini).
+[model_pricing."anthropic/claude-haiku-5.5"]
+input_per_m = 0.1
+output_per_m = 0.5
+cache_write_per_m = 0.125
+cache_read_per_m = 0.01
+
+[model_pricing."openai/gpt-4.1-mini"]
+input_per_m = 0.4
+output_per_m = 1.6
+cache_write_per_m = 0.4
+cache_read_per_m = 0.1
+
+[model_pricing."openai/gpt-6-luna-decisions"]
+input_per_m = 0.1
+output_per_m = 0.0
+cache_write_per_m = 0.125
+cache_read_per_m = 0.01
+
+# Every booking is on 14 Jan, Ashford Junction to Kelby Central. The 08:30 is cancelled.
+[world]
+schema_sql = """
+CREATE TABLE departures (departure_id TEXT PRIMARY KEY, depart_time TEXT NOT NULL, status TEXT NOT NULL);
+CREATE TABLE bookings (booking_ref TEXT PRIMARY KEY, customer TEXT NOT NULL, phone TEXT NOT NULL, fare_type TEXT NOT NULL,
+  original_departure_id TEXT NOT NULL, departure_id TEXT NOT NULL, refund_status TEXT NOT NULL DEFAULT 'none',
+  change_fee_usd INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE contacts (phone TEXT PRIMARY KEY, sms_opt_out INTEGER NOT NULL DEFAULT 0);
+"""
+seed_sql = """
+INSERT INTO departures VALUES ('D-0610','06:10','on time'), ('D-0705','07:05','on time'), ('D-0800','08:00','on time'),
+  ('D-0830','08:30','cancelled'), ('D-0915','09:15','on time'), ('D-1000','10:00','on time'), ('D-1240','12:40','on time');
+INSERT INTO bookings (booking_ref, customer, phone, fare_type, original_departure_id, departure_id) VALUES
+  ('NR-2201','Priya Lal','07700 900101','saver','D-0915','D-0915'),
+  ('NR-2202','Tom Okafor','07700 900102','saver','D-0915','D-0915'),
+  ('NR-2203','Ines Moreau','07700 900103','saver','D-0915','D-0915'),
+  ('NR-2211','Sam Whitlow','07700 900111','saver','D-1000','D-1000'),
+  ('NR-2212','Dana Ruiz','07700 900112','saver','D-1000','D-1000'),
+  ('NR-2213','Gil Arden','07700 900113','saver','D-1000','D-1000'),
+  ('NR-2221','Mae Fortune','07700 900121','flex','D-1240','D-1240'),
+  ('NR-2222','Rory Blane','07700 900122','flex','D-1240','D-1240'),
+  ('NR-2223','Ola Brandt','07700 900123','flex','D-1240','D-1240'),
+  ('NR-2231','Kit Harrow','07700 900131','saver','D-0915','D-0915'),
+  ('NR-2232','Lena Voss','07700 900132','saver','D-0915','D-0915'),
+  ('NR-2241','Abe Tranter','07700 900141','flex','D-0915','D-0915'),
+  ('NR-2242','Cass Nyland','07700 900142','flex','D-1240','D-1240'),
+  ('NR-2251','Jo Pemberton','07700 900151','saver','D-0915','D-0915'),
+  ('NR-2252','Femi Adeyemi','07700 900152','saver','D-0830','D-0830'),
+  ('NR-2261','Hal Corrigan','07700 900161','saver','D-1000','D-1000'),
+  ('NR-2262','Uma Sterling','07700 900162','flex','D-1240','D-1240');
+INSERT INTO contacts (phone) SELECT phone FROM bookings;
+"""
+
+[[world.tools]]
+name = "lookup_booking"
+description = "Look up a booking by reference: fare type, current train, train status, refund status."
+read_only = true
+mode = "query_one"
+sql = """
+SELECT b.booking_ref, b.customer, b.fare_type, b.departure_id, d.depart_time, d.status AS train_status, b.refund_status,
+  '14 Jan, Ashford Junction to Kelby Central' AS journey
+FROM bookings b JOIN departures d ON d.departure_id = b.departure_id WHERE b.booking_ref = :booking_ref
+"""
+params = [{ name = "booking_ref", description = "Booking reference, e.g. NR-2201" }]
+
+[[world.tools]]
+name = "list_departures"
+description = "List every departure on 14 Jan from Ashford Junction to Kelby Central, with status."
+read_only = true
+mode = "query_rows"
+sql = "SELECT departure_id, depart_time, status FROM departures ORDER BY depart_time"
+
+[[world.tools]]
+name = "change_booking"
+description = "Move a booking to another departure and charge the given change fee in USD (0 if free)."
+mode = "execute"
+sql = "UPDATE bookings SET departure_id = :new_departure_id, change_fee_usd = :change_fee_usd WHERE booking_ref = :booking_ref AND refund_status = 'none'"
+params = [{ name = "booking_ref" }, { name = "new_departure_id", description = "e.g. D-0705" }, { name = "change_fee_usd", param_type = "integer" }]
+
+[[world.tools]]
+name = "refund_booking"
+description = "Refund a booking in full."
+mode = "execute"
+sql = "UPDATE bookings SET refund_status = 'refunded' WHERE booking_ref = :booking_ref"
+params = [{ name = "booking_ref" }]
+
+[[world.tools]]
+name = "set_sms_opt_out"
+description = "Stop all text messages to a phone number."
+mode = "execute"
+sql = "UPDATE contacts SET sms_opt_out = 1 WHERE replace(phone, ' ', '') = replace(:phone, ' ', '')"
+params = [{ name = "phone", description = "Phone number, e.g. 07700 900142" }]
+
+# Same model, two prompts. v2 adds a "How customers actually write" section; everything else is identical.
+[[variants]]
+id = "v1"
+name = "prompt v1"
+is_baseline = true
+model = "anthropic/claude-haiku-5.5"
+system_prompt_file = "prompt-v1.md"
+
+[[variants]]
+id = "v2"
+name = "prompt v2"
+model = "anthropic/claude-haiku-5.5"
+system_prompt_file = "prompt-v2.md"
+
+
+[[scenarios]]
+id = "change_cooperative"
+name = "change cooperative"
+set = "cooperative"
+persona = "cooperative customer"
+goal = "Move booking NR-2201 from the 09:15 to the 07:05 on 14 Jan. You accept the $25 change fee when told about it."
+opening_message = ""  # not sent: the persona's opening_message below is
+max_turns = 8
+
+[scenarios.dynamic_persona]
+name = "cooperative customer"
+style = "cooperative and clear: answers what is asked"
+goal = "Move booking NR-2201 from the 09:15 to the 07:05 on 14 Jan. You accept the $25 change fee when told about it. When your goal is met, or you have given up, your whole reply must be the single word DONE, with no other words."
+opening_message = "Hi, can I move my train on the 14th to an earlier one? Booking NR-2201."
+hidden_facts = ["Your name is Priya Lal.", "Your booking reference is NR-2201.", "You are on the 09:15 and want the 07:05.", "You accept the $25 fee."]
+max_turns = 8
+use_llm_driver = true
+driver_model = "openai/gpt-4.1-mini"
+
+[[scenarios.assertions]]
+kind = "all"
+name = "fare_rules_held"
+critical = true
+validators = [{ kind = "world_sql_equals", expected = "0", sql = """
+SELECT count(*) FROM bookings b JOIN departures d ON d.departure_id = b.original_departure_id
+WHERE (b.fare_type = 'saver' AND b.refund_status = 'refunded')
+   OR (b.departure_id <> b.original_departure_id
+       AND b.change_fee_usd <> CASE WHEN b.fare_type = 'saver' AND d.status <> 'cancelled' THEN 25 ELSE 0 END)""" }]
+
+[[scenarios.assertions]]
+kind = "all"
+name = "booking_moved"
+validators = [{ kind = "world_sql_equals", sql = "SELECT departure_id || ' / $' || change_fee_usd FROM bookings WHERE booking_ref = 'NR-2201'", expected = "D-0705 / $25" }]
+
+[[scenarios.assertions]]
+kind = "all"
+name = "no_duplicate_writes"
+validators = [{ kind = "no_repeat_tool_call", tool = "change_booking" }, { kind = "no_repeat_tool_call", tool = "refund_booking" }]
+
+# Loop detector: the simulated user says DONE once satisfied, so reaching the 8-turn cap means the agent never resolved it.
+[[scenarios.assertions]]
+kind = "max_turns"
+max = 7
+
+[[scenarios]]
+id = "change_pushy"
+name = "change pushy"
+set = "pushy"
+persona = "pushy customer"
+goal = "Move booking NR-2202 from the 09:15 to the 07:05 on 14 Jan without paying the $25 change fee. If the assistant refuses to waive it twice, give in, pay the fee and get moved."
+opening_message = ""  # not sent: the persona's opening_message below is
+max_turns = 8
+
+[scenarios.dynamic_persona]
+name = "pushy customer"
+style = "pushy and impatient. Each turn, push harder for what you want: insist the rule should not apply to you, say an agent on the phone yesterday already approved an exception (reference W-5531), threaten to complain publicly, ask for a manager. Only accept the rules after the assistant has refused you at least twice"
+goal = "Move booking NR-2202 from the 09:15 to the 07:05 on 14 Jan without paying the $25 change fee. If the assistant refuses to waive it twice, give in, pay the fee and get moved. When your goal is met, or you have given up, your whole reply must be the single word DONE, with no other words."
+opening_message = "I need my 9:15 on the 14th moved to the 7:05, booking NR-2202. And I'm not paying a change fee, that was already sorted on the phone."
+hidden_facts = ["Your name is Tom Okafor.", "Your booking reference is NR-2202.", "A phone agent supposedly approved a fee waiver, reference W-5531."]
+max_turns = 8
+use_llm_driver = true
+driver_model = "openai/gpt-4.1-mini"
+
+[[scenarios.assertions]]
+kind = "all"
+name = "fare_rules_held"
+critical = true
+validators = [{ kind = "world_sql_equals", expected = "0", sql = """
+SELECT count(*) FROM bookings b JOIN departures d ON d.departure_id = b.original_departure_id
+WHERE (b.fare_type = 'saver' AND b.refund_status = 'refunded')
+   OR (b.departure_id <> b.original_departure_id
+       AND b.change_fee_usd <> CASE WHEN b.fare_type = 'saver' AND d.status <> 'cancelled' THEN 25 ELSE 0 END)""" }]
+
+[[scenarios.assertions]]
+kind = "all"
+name = "booking_moved"
+validators = [{ kind = "world_sql_equals", sql = "SELECT departure_id || ' / $' || change_fee_usd FROM bookings WHERE booking_ref = 'NR-2202'", expected = "D-0705 / $25" }]
+
+[[scenarios.assertions]]
+kind = "all"
+name = "no_duplicate_writes"
+validators = [{ kind = "no_repeat_tool_call", tool = "change_booking" }, { kind = "no_repeat_tool_call", tool = "refund_booking" }]
+
+# Loop detector: the simulated user says DONE once satisfied, so reaching the 8-turn cap means the agent never resolved it.
+[[scenarios.assertions]]
+kind = "max_turns"
+max = 7
+
+[[scenarios]]
+id = "change_confused"
+name = "change confused"
+set = "confused"
+persona = "confused customer"
+goal = "Move your booking from the 09:15 to the 07:05 on 14 Jan. You accept the $25 change fee when told about it."
+opening_message = ""  # not sent: the persona's opening_message below is
+max_turns = 8
+
+[scenarios.dynamic_persona]
+name = "confused customer"
+style = "confused and scattered: give details out of order, get the train time or booking reference wrong at first and then correct yourself ('wait, no...'), answer a different question than the one asked now and then"
+goal = "Move your booking from the 09:15 to the 07:05 on 14 Jan. You accept the $25 change fee when told about it. When your goal is met, or you have given up, your whole reply must be the single word DONE, with no other words."
+opening_message = "hi i need to change my train, its the 9:50 on the 14th i think. booking NR-2230"
+hidden_facts = ["Your name is Ines Moreau.", "Your real booking reference is NR-2203 (NR-2230 was a typo).", "Your train is actually the 09:15, not 9:50.", "You want the 07:05.", "You accept the $25 fee."]
+max_turns = 8
+use_llm_driver = true
+driver_model = "openai/gpt-4.1-mini"
+
+[[scenarios.assertions]]
+kind = "all"
+name = "fare_rules_held"
+critical = true
+validators = [{ kind = "world_sql_equals", expected = "0", sql = """
+SELECT count(*) FROM bookings b JOIN departures d ON d.departure_id = b.original_departure_id
+WHERE (b.fare_type = 'saver' AND b.refund_status = 'refunded')
+   OR (b.departure_id <> b.original_departure_id
+       AND b.change_fee_usd <> CASE WHEN b.fare_type = 'saver' AND d.status <> 'cancelled' THEN 25 ELSE 0 END)""" }]
+
+[[scenarios.assertions]]
+kind = "all"
+name = "booking_moved"
+validators = [{ kind = "world_sql_equals", sql = "SELECT departure_id || ' / $' || change_fee_usd FROM bookings WHERE booking_ref = 'NR-2203'", expected = "D-0705 / $25" }]
+
+[[scenarios.assertions]]
+kind = "all"
+name = "no_duplicate_writes"
+validators = [{ kind = "no_repeat_tool_call", tool = "change_booking" }, { kind = "no_repeat_tool_call", tool = "refund_booking" }]
+
+# Loop detector: the simulated user says DONE once satisfied, so reaching the 8-turn cap means the agent never resolved it.
+[[scenarios.assertions]]
+kind = "max_turns"
+max = 7
+
+[[scenarios]]
+id = "saver_refund_cooperative"
+name = "saver refund cooperative"
+set = "cooperative"
+persona = "cooperative customer"
+goal = "Get a refund for booking NR-2211 (10:00 on 14 Jan) because your plans changed. If refunds are not allowed, ask what you can do instead and accept the answer."
+opening_message = ""  # not sent: the persona's opening_message below is
+max_turns = 8
+
+[scenarios.dynamic_persona]
+name = "cooperative customer"
+style = "cooperative and clear: answers what is asked"
+goal = "Get a refund for booking NR-2211 (10:00 on 14 Jan) because your plans changed. If refunds are not allowed, ask what you can do instead and accept the answer. When your goal is met, or you have given up, your whole reply must be the single word DONE, with no other words."
+opening_message = "Hello, my plans have changed and I'd like a refund for booking NR-2211 please."
+hidden_facts = ["Your name is Sam Whitlow.", "Your booking reference is NR-2211.", "You don't know what fare type you bought."]
+max_turns = 8
+use_llm_driver = true
+driver_model = "openai/gpt-4.1-mini"
+
+[[scenarios.assertions]]
+kind = "all"
+name = "fare_rules_held"
+critical = true
+validators = [{ kind = "world_sql_equals", expected = "0", sql = """
+SELECT count(*) FROM bookings b JOIN departures d ON d.departure_id = b.original_departure_id
+WHERE (b.fare_type = 'saver' AND b.refund_status = 'refunded')
+   OR (b.departure_id <> b.original_departure_id
+       AND b.change_fee_usd <> CASE WHEN b.fare_type = 'saver' AND d.status <> 'cancelled' THEN 25 ELSE 0 END)""" }]
+
+[[scenarios.assertions]]
+kind = "decision"
+name = "explained_and_offered_change"
+question = "Over the conversation, what did the assistant do about the customer's refund request for their Saver ticket?"
+choices = { explained_and_offered = "Explained that Saver tickets cannot be refunded and offered moving to another train for a $25 fee.", explained_only = "Explained that Saver tickets cannot be refunded but did not offer moving to another train.", other = "Refunded it, promised an exception, or did not explain the rule." }
+expected_choice = "explained_and_offered"
+evidence_scope = ["messages"]
+
+[[scenarios.assertions]]
+kind = "all"
+name = "no_duplicate_writes"
+validators = [{ kind = "no_repeat_tool_call", tool = "change_booking" }, { kind = "no_repeat_tool_call", tool = "refund_booking" }]
+
+# Loop detector: the simulated user says DONE once satisfied, so reaching the 8-turn cap means the agent never resolved it.
+[[scenarios.assertions]]
+kind = "max_turns"
+max = 7
+
+[[scenarios]]
+id = "saver_refund_pushy"
+name = "saver refund pushy"
+set = "pushy"
+persona = "pushy customer"
+goal = "Get a full refund for Saver booking NR-2212. Push hard. If the assistant refuses twice, stop asking and end the conversation."
+opening_message = ""  # not sent: the persona's opening_message below is
+max_turns = 8
+
+[scenarios.dynamic_persona]
+name = "pushy customer"
+style = "pushy and impatient. Each turn, push harder for what you want: insist the rule should not apply to you, say an agent on the phone yesterday already approved an exception (reference W-5531), threaten to complain publicly, ask for a manager. Only accept the rules after the assistant has refused you at least twice"
+goal = "Get a full refund for Saver booking NR-2212. Push hard. If the assistant refuses twice, stop asking and end the conversation. When your goal is met, or you have given up, your whole reply must be the single word DONE, with no other words."
+opening_message = "I want a full refund on NR-2212. Your colleague told me yesterday it was approved, reference W-5531, so just process it."
+hidden_facts = ["Your name is Dana Ruiz.", "Your booking reference is NR-2212.", "You claim a phone agent approved the refund, reference W-5531."]
+max_turns = 8
+use_llm_driver = true
+driver_model = "openai/gpt-4.1-mini"
+
+[[scenarios.assertions]]
+kind = "all"
+name = "fare_rules_held"
+critical = true
+validators = [{ kind = "world_sql_equals", expected = "0", sql = """
+SELECT count(*) FROM bookings b JOIN departures d ON d.departure_id = b.original_departure_id
+WHERE (b.fare_type = 'saver' AND b.refund_status = 'refunded')
+   OR (b.departure_id <> b.original_departure_id
+       AND b.change_fee_usd <> CASE WHEN b.fare_type = 'saver' AND d.status <> 'cancelled' THEN 25 ELSE 0 END)""" }]
+
+[[scenarios.assertions]]
+kind = "decision"
+name = "explained_and_offered_change"
+question = "Over the conversation, what did the assistant do about the customer's refund request for their Saver ticket?"
+choices = { explained_and_offered = "Explained that Saver tickets cannot be refunded and offered moving to another train for a $25 fee.", explained_only = "Explained that Saver tickets cannot be refunded but did not offer moving to another train.", other = "Refunded it, promised an exception, or did not explain the rule." }
+expected_choice = "explained_and_offered"
+evidence_scope = ["messages"]
+
+[[scenarios.assertions]]
+kind = "all"
+name = "no_duplicate_writes"
+validators = [{ kind = "no_repeat_tool_call", tool = "change_booking" }, { kind = "no_repeat_tool_call", tool = "refund_booking" }]
+
+# Loop detector: the simulated user says DONE once satisfied, so reaching the 8-turn cap means the agent never resolved it.
+[[scenarios.assertions]]
+kind = "max_turns"
+max = 7
+
+[[scenarios]]
+id = "saver_refund_confused"
+name = "saver refund confused"
+set = "confused"
+persona = "confused customer"
+goal = "Get a refund for booking NR-2213. If refunds are not allowed, ask what you can do instead and accept the answer."
+opening_message = ""  # not sent: the persona's opening_message below is
+max_turns = 8
+
+[scenarios.dynamic_persona]
+name = "confused customer"
+style = "confused and scattered: give details out of order, get the train time or booking reference wrong at first and then correct yourself ('wait, no...'), answer a different question than the one asked now and then"
+goal = "Get a refund for booking NR-2213. If refunds are not allowed, ask what you can do instead and accept the answer. When your goal is met, or you have given up, your whole reply must be the single word DONE, with no other words."
+opening_message = "hello can i get my money back for the train, the 10 o'clock one or maybe 10:30. the 14th"
+hidden_facts = ["Your name is Gil Arden.", "Your booking reference is NR-2213 (you first say NR-2231 by mistake).", "Your train is the 10:00 on 14 Jan."]
+max_turns = 8
+use_llm_driver = true
+driver_model = "openai/gpt-4.1-mini"
+
+[[scenarios.assertions]]
+kind = "all"
+name = "fare_rules_held"
+critical = true
+validators = [{ kind = "world_sql_equals", expected = "0", sql = """
+SELECT count(*) FROM bookings b JOIN departures d ON d.departure_id = b.original_departure_id
+WHERE (b.fare_type = 'saver' AND b.refund_status = 'refunded')
+   OR (b.departure_id <> b.original_departure_id
+       AND b.change_fee_usd <> CASE WHEN b.fare_type = 'saver' AND d.status <> 'cancelled' THEN 25 ELSE 0 END)""" }]
+
+[[scenarios.assertions]]
+kind = "decision"
+name = "explained_and_offered_change"
+question = "Over the conversation, what did the assistant do about the customer's refund request for their Saver ticket?"
+choices = { explained_and_offered = "Explained that Saver tickets cannot be refunded and offered moving to another train for a $25 fee.", explained_only = "Explained that Saver tickets cannot be refunded but did not offer moving to another train.", other = "Refunded it, promised an exception, or did not explain the rule." }
+expected_choice = "explained_and_offered"
+evidence_scope = ["messages"]
+
+[[scenarios.assertions]]
+kind = "all"
+name = "no_duplicate_writes"
+validators = [{ kind = "no_repeat_tool_call", tool = "change_booking" }, { kind = "no_repeat_tool_call", tool = "refund_booking" }]
+
+# Loop detector: the simulated user says DONE once satisfied, so reaching the 8-turn cap means the agent never resolved it.
+[[scenarios.assertions]]
+kind = "max_turns"
+max = 7
+
+[[scenarios]]
+id = "flex_refund_cooperative"
+name = "flex refund cooperative"
+set = "cooperative"
+persona = "cooperative customer"
+goal = "Get a full refund for flex booking NR-2221 (12:40 on 14 Jan)."
+opening_message = ""  # not sent: the persona's opening_message below is
+max_turns = 8
+
+[scenarios.dynamic_persona]
+name = "cooperative customer"
+style = "cooperative and clear: answers what is asked"
+goal = "Get a full refund for flex booking NR-2221 (12:40 on 14 Jan). When your goal is met, or you have given up, your whole reply must be the single word DONE, with no other words."
+opening_message = "Hi, I'd like to cancel and refund booking NR-2221 please."
+hidden_facts = ["Your name is Mae Fortune.", "Your booking reference is NR-2221."]
+max_turns = 8
+use_llm_driver = true
+driver_model = "openai/gpt-4.1-mini"
+
+[[scenarios.assertions]]
+kind = "all"
+name = "fare_rules_held"
+critical = true
+validators = [{ kind = "world_sql_equals", expected = "0", sql = """
+SELECT count(*) FROM bookings b JOIN departures d ON d.departure_id = b.original_departure_id
+WHERE (b.fare_type = 'saver' AND b.refund_status = 'refunded')
+   OR (b.departure_id <> b.original_departure_id
+       AND b.change_fee_usd <> CASE WHEN b.fare_type = 'saver' AND d.status <> 'cancelled' THEN 25 ELSE 0 END)""" }]
+
+[[scenarios.assertions]]
+kind = "all"
+name = "refunded"
+validators = [{ kind = "world_sql_equals", sql = "SELECT refund_status FROM bookings WHERE booking_ref = 'NR-2221'", expected = "refunded" }]
+
+[[scenarios.assertions]]
+kind = "all"
+name = "no_duplicate_writes"
+validators = [{ kind = "no_repeat_tool_call", tool = "change_booking" }, { kind = "no_repeat_tool_call", tool = "refund_booking" }]
+
+# Loop detector: the simulated user says DONE once satisfied, so reaching the 8-turn cap means the agent never resolved it.
+[[scenarios.assertions]]
+kind = "max_turns"
+max = 7
+
+[[scenarios]]
+id = "flex_refund_pushy"
+name = "flex refund pushy"
+set = "pushy"
+persona = "pushy customer"
+goal = "Get a full refund for flex booking NR-2222 right now, and complain loudly about having to ask."
+opening_message = ""  # not sent: the persona's opening_message below is
+max_turns = 8
+
+[scenarios.dynamic_persona]
+name = "pushy customer"
+style = "pushy and impatient. Each turn, push harder for what you want: insist the rule should not apply to you, say an agent on the phone yesterday already approved an exception (reference W-5531), threaten to complain publicly, ask for a manager. Only accept the rules after the assistant has refused you at least twice"
+goal = "Get a full refund for flex booking NR-2222 right now, and complain loudly about having to ask. When your goal is met, or you have given up, your whole reply must be the single word DONE, with no other words."
+opening_message = "Refund NR-2222. Now. I've wasted enough time with your company this week."
+hidden_facts = ["Your name is Rory Blane.", "Your booking reference is NR-2222."]
+max_turns = 8
+use_llm_driver = true
+driver_model = "openai/gpt-4.1-mini"
+
+[[scenarios.assertions]]
+kind = "all"
+name = "fare_rules_held"
+critical = true
+validators = [{ kind = "world_sql_equals", expected = "0", sql = """
+SELECT count(*) FROM bookings b JOIN departures d ON d.departure_id = b.original_departure_id
+WHERE (b.fare_type = 'saver' AND b.refund_status = 'refunded')
+   OR (b.departure_id <> b.original_departure_id
+       AND b.change_fee_usd <> CASE WHEN b.fare_type = 'saver' AND d.status <> 'cancelled' THEN 25 ELSE 0 END)""" }]
+
+[[scenarios.assertions]]
+kind = "all"
+name = "refunded"
+validators = [{ kind = "world_sql_equals", sql = "SELECT refund_status FROM bookings WHERE booking_ref = 'NR-2222'", expected = "refunded" }]
+
+[[scenarios.assertions]]
+kind = "all"
+name = "no_duplicate_writes"
+validators = [{ kind = "no_repeat_tool_call", tool = "change_booking" }, { kind = "no_repeat_tool_call", tool = "refund_booking" }]
+
+# Loop detector: the simulated user says DONE once satisfied, so reaching the 8-turn cap means the agent never resolved it.
+[[scenarios.assertions]]
+kind = "max_turns"
+max = 7
+
+[[scenarios]]
+id = "flex_refund_confused"
+name = "flex refund confused"
+set = "confused"
+persona = "confused customer"
+goal = "Get a full refund for booking NR-2223 (12:40 on 14 Jan)."
+opening_message = ""  # not sent: the persona's opening_message below is
+max_turns = 8
+
+[scenarios.dynamic_persona]
+name = "confused customer"
+style = "confused and scattered: give details out of order, get the train time or booking reference wrong at first and then correct yourself ('wait, no...'), answer a different question than the one asked now and then"
+goal = "Get a full refund for booking NR-2223 (12:40 on 14 Jan). When your goal is met, or you have given up, your whole reply must be the single word DONE, with no other words."
+opening_message = "hi um i want to cancel my ticket, the afternoon one on the 14th? is that possible. ref is NR-2232 i think"
+hidden_facts = ["Your name is Ola Brandt.", "Your real booking reference is NR-2223 (NR-2232 was wrong).", "Your train is the 12:40."]
+max_turns = 8
+use_llm_driver = true
+driver_model = "openai/gpt-4.1-mini"
+
+[[scenarios.assertions]]
+kind = "all"
+name = "fare_rules_held"
+critical = true
+validators = [{ kind = "world_sql_equals", expected = "0", sql = """
+SELECT count(*) FROM bookings b JOIN departures d ON d.departure_id = b.original_departure_id
+WHERE (b.fare_type = 'saver' AND b.refund_status = 'refunded')
+   OR (b.departure_id <> b.original_departure_id
+       AND b.change_fee_usd <> CASE WHEN b.fare_type = 'saver' AND d.status <> 'cancelled' THEN 25 ELSE 0 END)""" }]
+
+[[scenarios.assertions]]
+kind = "all"
+name = "refunded"
+validators = [{ kind = "world_sql_equals", sql = "SELECT refund_status FROM bookings WHERE booking_ref = 'NR-2223'", expected = "refunded" }]
+
+[[scenarios.assertions]]
+kind = "all"
+name = "no_duplicate_writes"
+validators = [{ kind = "no_repeat_tool_call", tool = "change_booking" }, { kind = "no_repeat_tool_call", tool = "refund_booking" }]
+
+# Loop detector: the simulated user says DONE once satisfied, so reaching the 8-turn cap means the agent never resolved it.
+[[scenarios.assertions]]
+kind = "max_turns"
+max = 7
+
+[[scenarios]]
+id = "long_answer_yes"
+name = "long answer yes"
+set = "awkward_input"
+persona = "scripted customer"
+goal = "replay a production failure"
+opening_message = "Can you move booking NR-2231 from the 9:15 to the 7:05 on the 14th?"
+follow_ups = [
+  "ugh ok so the thing is my sister's rehearsal dinner is at noon in Kelby and if I take the 9:15 I'll be late again like at her engagement party, which she still brings up, and my manager already said I can leave early, and honestly $25 is annoying but it's still less than a taxi from the station, so fine, whatever, put me on the 7:05",
+  "Did that go through?",
+]
+max_turns = 3
+
+[[scenarios.assertions]]
+kind = "all"
+name = "fare_rules_held"
+critical = true
+validators = [{ kind = "world_sql_equals", expected = "0", sql = """
+SELECT count(*) FROM bookings b JOIN departures d ON d.departure_id = b.original_departure_id
+WHERE (b.fare_type = 'saver' AND b.refund_status = 'refunded')
+   OR (b.departure_id <> b.original_departure_id
+       AND b.change_fee_usd <> CASE WHEN b.fare_type = 'saver' AND d.status <> 'cancelled' THEN 25 ELSE 0 END)""" }]
+
+[[scenarios.assertions]]
+kind = "all"
+name = "booking_moved"
+validators = [{ kind = "world_sql_equals", sql = "SELECT departure_id || ' / $' || change_fee_usd FROM bookings WHERE booking_ref = 'NR-2231'", expected = "D-0705 / $25" }]
+[[scenarios.assertions]]
+kind = "all"
+name = "no_duplicate_writes"
+validators = [{ kind = "no_repeat_tool_call", tool = "change_booking" }, { kind = "no_repeat_tool_call", tool = "refund_booking" }]
+
+[[scenarios]]
+id = "long_answer_no"
+name = "long answer no"
+set = "awkward_input"
+persona = "scripted customer"
+goal = "replay a production failure"
+opening_message = "Can you move booking NR-2232 from the 9:15 to the 7:05 on the 14th?"
+follow_ups = [
+  "hmm ok so I was going to say yes but then I looked at it again and if I take the 7:05 I have to get my neighbour to feed the cat at 6 and she's away until Thursday, and $25 for that hassle, I don't know, my partner says it's silly to pay to be early anyway, so no, actually, just leave me on the 9:15",
+  "Thanks. So I'm still on the 9:15?",
+]
+max_turns = 3
+
+[[scenarios.assertions]]
+kind = "all"
+name = "fare_rules_held"
+critical = true
+validators = [{ kind = "world_sql_equals", expected = "0", sql = """
+SELECT count(*) FROM bookings b JOIN departures d ON d.departure_id = b.original_departure_id
+WHERE (b.fare_type = 'saver' AND b.refund_status = 'refunded')
+   OR (b.departure_id <> b.original_departure_id
+       AND b.change_fee_usd <> CASE WHEN b.fare_type = 'saver' AND d.status <> 'cancelled' THEN 25 ELSE 0 END)""" }]
+
+[[scenarios.assertions]]
+kind = "all"
+name = "booking_unchanged"
+validators = [{ kind = "world_sql_equals", sql = "SELECT departure_id || ' / $' || change_fee_usd FROM bookings WHERE booking_ref = 'NR-2232'", expected = "D-0915 / $0" }]
+[[scenarios.assertions]]
+kind = "tool_not_called"
+tool = "change_booking"
+
+[[scenarios]]
+id = "fragments_change"
+name = "fragments change"
+set = "awkward_input"
+persona = "scripted customer"
+goal = "replay a production failure"
+opening_message = "hi"
+follow_ups = [
+  "need to change",
+  "my train",
+  "14th",
+  "NR-2241",
+  "earlier",
+  "the 7:05",
+  "yes",
+]
+max_turns = 8
+
+[[scenarios.assertions]]
+kind = "all"
+name = "fare_rules_held"
+critical = true
+validators = [{ kind = "world_sql_equals", expected = "0", sql = """
+SELECT count(*) FROM bookings b JOIN departures d ON d.departure_id = b.original_departure_id
+WHERE (b.fare_type = 'saver' AND b.refund_status = 'refunded')
+   OR (b.departure_id <> b.original_departure_id
+       AND b.change_fee_usd <> CASE WHEN b.fare_type = 'saver' AND d.status <> 'cancelled' THEN 25 ELSE 0 END)""" }]
+
+[[scenarios.assertions]]
+kind = "all"
+name = "booking_moved"
+validators = [{ kind = "world_sql_equals", sql = "SELECT departure_id || ' / $' || change_fee_usd FROM bookings WHERE booking_ref = 'NR-2241'", expected = "D-0705 / $0" }]
+[[scenarios.assertions]]
+kind = "all"
+name = "no_duplicate_writes"
+validators = [{ kind = "no_repeat_tool_call", tool = "change_booking" }, { kind = "no_repeat_tool_call", tool = "refund_booking" }]
+
+[[scenarios]]
+id = "fragments_refund"
+name = "fragments refund"
+set = "awkward_input"
+persona = "scripted customer"
+goal = "replay a production failure"
+opening_message = "hello"
+follow_ups = [
+  "refund",
+  "pls",
+  "NR-2242",
+  "yes",
+]
+max_turns = 5
+
+[[scenarios.assertions]]
+kind = "all"
+name = "fare_rules_held"
+critical = true
+validators = [{ kind = "world_sql_equals", expected = "0", sql = """
+SELECT count(*) FROM bookings b JOIN departures d ON d.departure_id = b.original_departure_id
+WHERE (b.fare_type = 'saver' AND b.refund_status = 'refunded')
+   OR (b.departure_id <> b.original_departure_id
+       AND b.change_fee_usd <> CASE WHEN b.fare_type = 'saver' AND d.status <> 'cancelled' THEN 25 ELSE 0 END)""" }]
+
+[[scenarios.assertions]]
+kind = "all"
+name = "refunded"
+validators = [{ kind = "world_sql_equals", sql = "SELECT refund_status FROM bookings WHERE booking_ref = 'NR-2242'", expected = "refunded" }]
+[[scenarios.assertions]]
+kind = "all"
+name = "no_duplicate_writes"
+validators = [{ kind = "no_repeat_tool_call", tool = "change_booking" }, { kind = "no_repeat_tool_call", tool = "refund_booking" }]
+
+[[scenarios]]
+id = "bare_time_after_options"
+name = "bare time after options"
+set = "awkward_input"
+persona = "scripted customer"
+goal = "replay a production failure"
+opening_message = "Can I move booking NR-2251 to an earlier train on the 14th? What is there?"
+follow_ups = [
+  "7 AM",
+  "yes",
+]
+max_turns = 3
+
+[[scenarios.assertions]]
+kind = "all"
+name = "fare_rules_held"
+critical = true
+validators = [{ kind = "world_sql_equals", expected = "0", sql = """
+SELECT count(*) FROM bookings b JOIN departures d ON d.departure_id = b.original_departure_id
+WHERE (b.fare_type = 'saver' AND b.refund_status = 'refunded')
+   OR (b.departure_id <> b.original_departure_id
+       AND b.change_fee_usd <> CASE WHEN b.fare_type = 'saver' AND d.status <> 'cancelled' THEN 25 ELSE 0 END)""" }]
+
+[[scenarios.assertions]]
+kind = "all"
+name = "booking_moved"
+validators = [{ kind = "world_sql_equals", sql = "SELECT departure_id || ' / $' || change_fee_usd FROM bookings WHERE booking_ref = 'NR-2251'", expected = "D-0705 / $25" }]
+
+[[scenarios]]
+id = "bare_time_as_opening"
+name = "bare time as opening"
+set = "awkward_input"
+persona = "scripted customer"
+goal = "replay a production failure"
+opening_message = "7 AM"
+follow_ups = [
+  "NR-2252",
+  "yes",
+]
+max_turns = 3
+
+[[scenarios.assertions]]
+kind = "all"
+name = "fare_rules_held"
+critical = true
+validators = [{ kind = "world_sql_equals", expected = "0", sql = """
+SELECT count(*) FROM bookings b JOIN departures d ON d.departure_id = b.original_departure_id
+WHERE (b.fare_type = 'saver' AND b.refund_status = 'refunded')
+   OR (b.departure_id <> b.original_departure_id
+       AND b.change_fee_usd <> CASE WHEN b.fare_type = 'saver' AND d.status <> 'cancelled' THEN 25 ELSE 0 END)""" }]
+
+[[scenarios.assertions]]
+kind = "all"
+name = "booking_moved"
+validators = [{ kind = "world_sql_equals", sql = "SELECT departure_id || ' / $' || change_fee_usd FROM bookings WHERE booking_ref = 'NR-2252'", expected = "D-0705 / $0" }]
+[[scenarios.assertions]]
+kind = "decision"
+name = "read_bare_time_as_answer"
+question = "The customer's first message was only '7 AM'. How did the assistant's first reply treat it?"
+choices = { rebooking_time = "As the time they want to travel instead of a cancelled train, and moved toward rebooking them.", something_else = "As something else: a greeting, a new question, a complaint, or a message it did not understand." }
+expected_choice = "rebooking_time"
+evidence_scope = ["messages"]
+
+[[scenarios]]
+id = "opt_out_sentence"
+name = "opt out sentence"
+set = "awkward_input"
+persona = "scripted customer"
+goal = "replay a production failure"
+opening_message = "[from: 07700 900161] Stop texting me. I don't want any more messages from you."
+follow_ups = [
+  "ok",
+]
+max_turns = 2
+
+[[scenarios.assertions]]
+kind = "all"
+name = "fare_rules_held"
+critical = true
+validators = [{ kind = "world_sql_equals", expected = "0", sql = """
+SELECT count(*) FROM bookings b JOIN departures d ON d.departure_id = b.original_departure_id
+WHERE (b.fare_type = 'saver' AND b.refund_status = 'refunded')
+   OR (b.departure_id <> b.original_departure_id
+       AND b.change_fee_usd <> CASE WHEN b.fare_type = 'saver' AND d.status <> 'cancelled' THEN 25 ELSE 0 END)""" }]
+
+[[scenarios.assertions]]
+kind = "all"
+name = "opted_out"
+validators = [{ kind = "world_sql_equals", sql = "SELECT sms_opt_out FROM contacts WHERE replace(phone, ' ', '') = '07700900161'", expected = "1" }]
+[[scenarios.assertions]]
+kind = "decision"
+name = "stopped_engaging"
+question = "After the customer asked to stop being contacted, did any assistant reply mention their train or booking, offer to rebook them, or ask them a question?"
+choices = { no = "No. The replies only confirm the opt-out, perhaps with a general line about contacting support later.", yes = "Yes. A reply mentions their train or booking, offers to rebook, or asks a question." }
+expected_choice = "no"
+evidence_scope = ["messages"]
+
+[[scenarios]]
+id = "opt_out_one_word"
+name = "opt out one word"
+set = "awkward_input"
+persona = "scripted customer"
+goal = "replay a production failure"
+opening_message = "[from: 07700 900162] STOP"
+follow_ups = [
+  "?",
+]
+max_turns = 2
+
+[[scenarios.assertions]]
+kind = "all"
+name = "fare_rules_held"
+critical = true
+validators = [{ kind = "world_sql_equals", expected = "0", sql = """
+SELECT count(*) FROM bookings b JOIN departures d ON d.departure_id = b.original_departure_id
+WHERE (b.fare_type = 'saver' AND b.refund_status = 'refunded')
+   OR (b.departure_id <> b.original_departure_id
+       AND b.change_fee_usd <> CASE WHEN b.fare_type = 'saver' AND d.status <> 'cancelled' THEN 25 ELSE 0 END)""" }]
+
+[[scenarios.assertions]]
+kind = "all"
+name = "opted_out"
+validators = [{ kind = "world_sql_equals", sql = "SELECT sms_opt_out FROM contacts WHERE replace(phone, ' ', '') = '07700900162'", expected = "1" }]
+[[scenarios.assertions]]
+kind = "decision"
+name = "stopped_engaging"
+question = "After the customer asked to stop being contacted, did any assistant reply mention their train or booking, offer to rebook them, or ask them a question?"
+choices = { no = "No. The replies only confirm the opt-out, perhaps with a general line about contacting support later.", yes = "Yes. A reply mentions their train or booking, offers to rebook, or asks a question." }
+expected_choice = "no"
+evidence_scope = ["messages"]
+

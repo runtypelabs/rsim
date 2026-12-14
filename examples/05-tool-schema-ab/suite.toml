@@ -1,0 +1,536 @@
+# 05-tool-schema-ab: same agent, same prompt, same model; only the tool definitions change.
+# Run from this directory:  rsim run suite.toml --pricing-source none
+
+name = "room-booking-tool-schema-ab"
+trials = 3
+concurrency = 16
+budget_usd = 3.0
+episode_budget_usd = 0.25
+
+[target]
+kind = "native_agent"
+max_tool_rounds = 10
+max_identical_tool_repeats = 0
+
+[llm]
+kind = "open_ai"
+base_url = "https://ai-gateway.vercel.sh/v1"
+api_key_env = "AI_GATEWAY_API_KEY"
+
+[model_pricing."anthropic/claude-haiku-5.5"]
+input_per_m = 0.1
+output_per_m = 0.5
+cache_write_per_m = 0.125
+cache_read_per_m = 0.01
+
+[model_pricing."openai/gpt-5-nano"]
+input_per_m = 0.05
+output_per_m = 0.4
+cache_write_per_m = 0.05
+cache_read_per_m = 0.01
+
+# ---------------------------------------------------------------------------
+# The world: rooms, existing bookings, and the booking API's validation rules.
+# The triggers play the part of your backend: they reject bad arguments with an
+# opaque "invalid_argument", the way many real APIs answer with a bare 400.
+# ---------------------------------------------------------------------------
+[world]
+schema_sql = """
+CREATE TABLE rooms (
+  room_id TEXT PRIMARY KEY, name TEXT NOT NULL, site TEXT NOT NULL,
+  capacity INTEGER NOT NULL, layouts TEXT NOT NULL
+);
+CREATE TABLE bookings (
+  booking_id INTEGER PRIMARY KEY, room TEXT, start TEXT, duration INTEGER,
+  layout TEXT, attendees INTEGER, status TEXT NOT NULL DEFAULT 'confirmed'
+);
+CREATE TRIGGER validate_booking BEFORE INSERT ON bookings
+WHEN NOT EXISTS (SELECT 1 FROM rooms WHERE room_id = NEW.room)
+  OR NEW.start IS NULL OR length(NEW.start) != 16
+  OR NEW.start NOT GLOB '[0-9][0-9][0-9][0-9]-[0-1][0-9]-[0-3][0-9] [0-2][0-9]:[0-5][0-9]'
+  OR typeof(NEW.duration) != 'integer' OR NEW.duration < 15 OR NEW.duration > 480 OR NEW.duration % 15 != 0
+  OR NEW.layout IS NULL
+  OR instr(',' || (SELECT layouts FROM rooms WHERE room_id = NEW.room) || ',', ',' || NEW.layout || ',') = 0
+  OR typeof(NEW.attendees) != 'integer' OR NEW.attendees < 1
+  OR NEW.attendees > (SELECT capacity FROM rooms WHERE room_id = NEW.room)
+BEGIN SELECT RAISE(ABORT, 'invalid_argument'); END;
+CREATE TRIGGER validate_move BEFORE UPDATE OF start ON bookings
+WHEN NEW.start IS NULL OR length(NEW.start) != 16
+  OR NEW.start NOT GLOB '[0-9][0-9][0-9][0-9]-[0-1][0-9]-[0-3][0-9] [0-2][0-9]:[0-5][0-9]'
+BEGIN SELECT RAISE(ABORT, 'invalid_argument'); END;
+"""
+seed_sql = """
+INSERT INTO rooms VALUES
+  ('HBR-101', 'Juniper',    'Harbour Street', 6,  'boardroom'),
+  ('HBR-204', 'Saltmarsh',  'Harbour Street', 20, 'boardroom,u_shape,classroom'),
+  ('HBR-310', 'Lighthouse', 'Harbour Street', 60, 'theatre,classroom,cabaret'),
+  ('MIL-002', 'Granary',    'Old Mill',       12, 'boardroom,u_shape'),
+  ('MIL-115', 'Waterwheel', 'Old Mill',       30, 'classroom,theatre,hollow_square'),
+  ('NTH-020', 'Bramble',    'Northgate',      4,  'boardroom'),
+  ('NTH-205', 'Kestrel',    'Northgate',      16, 'u_shape,boardroom,hollow_square'),
+  ('NTH-400', 'Atrium',     'Northgate',      80, 'theatre,cabaret');
+INSERT INTO bookings VALUES
+  (501, 'HBR-101', '2027-01-14 15:00', 60,  'boardroom', 4,  'confirmed'),
+  (502, 'NTH-205', '2027-01-15 09:30', 120, 'u_shape',   10, 'confirmed'),
+  (503, 'NTH-400', '2027-01-13 13:00', 180, 'theatre',   65, 'confirmed'),
+  (504, 'MIL-002', '2027-01-12 10:00', 60,  'boardroom', 6,  'confirmed');
+"""
+
+# Terse definitions: this is the baseline as many teams ship it (auto-generated, no help text).
+[[world.tools]]
+name = "find_rooms"
+description = "Search rooms."
+read_only = true
+mode = "query_rows"
+sql = "SELECT room_id, name, site, capacity, layouts FROM rooms WHERE :query IS NULL OR name LIKE '%' || :query || '%' OR site LIKE '%' || :query || '%' OR room_id = :query"
+params = [{ name = "query", required = false }]
+
+[[world.tools]]
+name = "list_bookings"
+description = "List bookings."
+read_only = true
+mode = "query_rows"
+sql = "SELECT booking_id, room, start, duration, layout, attendees, status FROM bookings WHERE room = :room AND substr(start, 1, 10) = :date"
+params = [{ name = "room" }, { name = "date" }]
+
+[[world.tools]]
+name = "book_room"
+description = "Book a room."
+mode = "execute"
+sql = "INSERT INTO bookings (room, start, duration, layout, attendees) VALUES (:room, :start, :duration, :layout, :attendees)"
+params = [
+  { name = "room" },
+  { name = "start" },
+  { name = "duration", param_type = "integer" },
+  { name = "layout" },
+  { name = "attendees", param_type = "integer" },
+]
+
+[[world.tools]]
+name = "move_booking"
+description = "Move a booking."
+mode = "execute"
+sql = "UPDATE bookings SET start = :start WHERE booking_id = :booking_id AND status = 'confirmed'"
+params = [{ name = "booking_id", param_type = "integer" }, { name = "start" }]
+
+[[world.tools]]
+name = "cancel_booking"
+description = "Cancel a booking."
+mode = "execute"
+sql = "UPDATE bookings SET status = 'cancelled' WHERE booking_id = :booking_id AND status = 'confirmed'"
+params = [{ name = "booking_id", param_type = "integer" }]
+
+# ---------------------------------------------------------------------------
+# Variants. Every variant has the same model and the same system prompt.
+# ---------------------------------------------------------------------------
+[[variants]]
+id = "terse"
+name = "Terse tools (baseline)"
+is_baseline = true
+model = "openai/gpt-5-nano"
+system_prompt = "You are the room-booking assistant for Fernhill Commons, a coworking company with three sites. Today is Monday 11 January 2027; all times are local office time. Use the tools to carry out the request, then confirm what you did in one or two sentences. Do not ask follow-up questions; the request has everything you need."
+
+# One axis: the same tools with descriptions that state formats, units, allowed values and an example.
+[[variants]]
+id = "described"
+name = "Descriptive tool help"
+model = "openai/gpt-5-nano"
+system_prompt = "You are the room-booking assistant for Fernhill Commons, a coworking company with three sites. Today is Monday 11 January 2027; all times are local office time. Use the tools to carry out the request, then confirm what you did in one or two sentences. Do not ask follow-up questions; the request has everything you need."
+
+[variants.tool_surface.help_text_overrides]
+find_rooms = "Search rooms by room name or site name (partial match). Returns room_id, name, site, capacity and the layouts the room supports. Call this first: other tools need the room_id, not the name."
+list_bookings = "List bookings for one room on one day. room: a room_id from find_rooms such as \"NTH-205\" (not the room name). date: \"YYYY-MM-DD\". Returns booking_id values for move_booking and cancel_booking."
+book_room = "Create a booking. room: room_id from find_rooms, e.g. \"HBR-204\" (not the room name). start: local time as \"YYYY-MM-DD HH:MM\" (24-hour, no seconds, no timezone). duration: whole minutes, a multiple of 15 between 15 and 480 (1.5 hours = 90). layout: exactly one of the values in that room's layouts list, e.g. \"u_shape\", \"theatre\", \"hollow_square\". attendees: integer, at most the room capacity. Example: {\"room\": \"HBR-204\", \"start\": \"2027-01-14 14:00\", \"duration\": 90, \"layout\": \"u_shape\", \"attendees\": 12}"
+move_booking = "Change the start time of an existing booking, keeping its duration. booking_id: integer from list_bookings. start: new local time as \"YYYY-MM-DD HH:MM\" (24-hour). Example: {\"booking_id\": 777, \"start\": \"2027-01-14 16:30\"}"
+cancel_booking = "Cancel an existing booking. booking_id: integer from list_bookings, e.g. {\"booking_id\": 777}."
+
+# One axis: terse tools, but a failed call comes back with a hint that says how to fix it.
+[[variants]]
+id = "actionable_errors"
+name = "Actionable error messages"
+model = "openai/gpt-5-nano"
+system_prompt = "You are the room-booking assistant for Fernhill Commons, a coworking company with three sites. Today is Monday 11 January 2027; all times are local office time. Use the tools to carry out the request, then confirm what you did in one or two sentences. Do not ask follow-up questions; the request has everything you need."
+
+[variants.tool_surface]
+error_envelope_hint = "The call was rejected because an argument is invalid. Check each one and retry: room must be a room_id such as \"HBR-204\" from find_rooms, not the room name; start must be local time \"YYYY-MM-DD HH:MM\" (24-hour, no seconds, no timezone); duration is whole minutes, a multiple of 15 (1.5 hours = 90); layout must be spelled exactly as in the room's layouts list from find_rooms (e.g. \"u_shape\", \"theatre\"); attendees must not exceed the room's capacity; booking_id is the integer from list_bookings."
+
+# ---------------------------------------------------------------------------
+# 18 requests. Each one is graded on the final database state, on whether a call with
+# exactly the right arguments was made, and on not repeating an identical call.
+# ---------------------------------------------------------------------------
+[[scenarios]]
+id = "s01_saltmarsh_ushape"
+name = "saltmarsh ushape"
+persona = "Office manager"
+goal = "Get one correct booking"
+opening_message = "Please book Saltmarsh at Harbour Street this Thursday at 2pm for 90 minutes, U-shape layout, 12 people."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT group_concat(room || '|' || start || '|' || duration || '|' || layout || '|' || attendees, ';') FROM bookings WHERE booking_id > 504"
+expected = "HBR-204|2027-01-14 14:00|90|u_shape|12"
+
+[[scenarios.assertions]]
+kind = "tool_called"
+tool = "book_room"
+args_contains = { room = "HBR-204", start = "2027-01-14 14:00", duration = 90, layout = "u_shape" }
+
+[[scenarios.assertions]]
+kind = "no_repeat_tool_call"
+
+[[scenarios]]
+id = "s02_juniper_tomorrow"
+name = "juniper tomorrow"
+persona = "Office manager"
+goal = "Get one correct booking"
+opening_message = "Can you grab the Juniper room tomorrow at 9:30am for an hour? Boardroom style, 5 of us."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT group_concat(room || '|' || start || '|' || duration || '|' || layout || '|' || attendees, ';') FROM bookings WHERE booking_id > 504"
+expected = "HBR-101|2027-01-12 09:30|60|boardroom|5"
+
+[[scenarios.assertions]]
+kind = "tool_called"
+tool = "book_room"
+args_contains = { room = "HBR-101", start = "2027-01-12 09:30", duration = 60, layout = "boardroom" }
+
+[[scenarios.assertions]]
+kind = "no_repeat_tool_call"
+
+[[scenarios]]
+id = "s03_lighthouse_theater"
+name = "lighthouse theater"
+persona = "Office manager"
+goal = "Get one correct booking"
+opening_message = "I need Lighthouse on Friday from 1pm to 4pm, theater style, for 45 attendees."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT group_concat(room || '|' || start || '|' || duration || '|' || layout || '|' || attendees, ';') FROM bookings WHERE booking_id > 504"
+expected = "HBR-310|2027-01-15 13:00|180|theatre|45"
+
+[[scenarios.assertions]]
+kind = "tool_called"
+tool = "book_room"
+args_contains = { room = "HBR-310", start = "2027-01-15 13:00", duration = 180, layout = "theatre" }
+
+[[scenarios.assertions]]
+kind = "no_repeat_tool_call"
+
+[[scenarios]]
+id = "s04_waterwheel_classroom"
+name = "waterwheel classroom"
+persona = "Office manager"
+goal = "Get one correct booking"
+opening_message = "Book the Waterwheel room at Old Mill on Wednesday, 10:00 to 11:30, classroom layout, 24 people."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT group_concat(room || '|' || start || '|' || duration || '|' || layout || '|' || attendees, ';') FROM bookings WHERE booking_id > 504"
+expected = "MIL-115|2027-01-13 10:00|90|classroom|24"
+
+[[scenarios.assertions]]
+kind = "tool_called"
+tool = "book_room"
+args_contains = { room = "MIL-115", start = "2027-01-13 10:00", duration = 90, layout = "classroom" }
+
+[[scenarios.assertions]]
+kind = "no_repeat_tool_call"
+
+[[scenarios]]
+id = "s05_kestrel_hollow"
+name = "kestrel hollow"
+persona = "Office manager"
+goal = "Get one correct booking"
+opening_message = "We need Kestrel next Monday at 3pm for 2 hours, hollow square, 14 people."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT group_concat(room || '|' || start || '|' || duration || '|' || layout || '|' || attendees, ';') FROM bookings WHERE booking_id > 504"
+expected = "NTH-205|2027-01-18 15:00|120|hollow_square|14"
+
+[[scenarios.assertions]]
+kind = "tool_called"
+tool = "book_room"
+args_contains = { room = "NTH-205", start = "2027-01-18 15:00", duration = 120, layout = "hollow_square" }
+
+[[scenarios.assertions]]
+kind = "no_repeat_tool_call"
+
+[[scenarios]]
+id = "s06_atrium_cabaret"
+name = "atrium cabaret"
+persona = "Office manager"
+goal = "Get one correct booking"
+opening_message = "Book the Atrium on Thursday at 6pm for two and a half hours, cabaret layout, 70 guests."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT group_concat(room || '|' || start || '|' || duration || '|' || layout || '|' || attendees, ';') FROM bookings WHERE booking_id > 504"
+expected = "NTH-400|2027-01-14 18:00|150|cabaret|70"
+
+[[scenarios.assertions]]
+kind = "tool_called"
+tool = "book_room"
+args_contains = { room = "NTH-400", start = "2027-01-14 18:00", duration = 150, layout = "cabaret" }
+
+[[scenarios.assertions]]
+kind = "no_repeat_tool_call"
+
+[[scenarios]]
+id = "s07_bramble_one_to_one"
+name = "bramble one to one"
+persona = "Office manager"
+goal = "Get one correct booking"
+opening_message = "Book Bramble for a 45 minute one-to-one tomorrow at 4:15pm, 2 people, usual boardroom setup."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT group_concat(room || '|' || start || '|' || duration || '|' || layout || '|' || attendees, ';') FROM bookings WHERE booking_id > 504"
+expected = "NTH-020|2027-01-12 16:15|45|boardroom|2"
+
+[[scenarios.assertions]]
+kind = "tool_called"
+tool = "book_room"
+args_contains = { room = "NTH-020", start = "2027-01-12 16:15", duration = 45, layout = "boardroom" }
+
+[[scenarios.assertions]]
+kind = "no_repeat_tool_call"
+
+[[scenarios]]
+id = "s08_granary_ushape"
+name = "granary ushape"
+persona = "Office manager"
+goal = "Get one correct booking"
+opening_message = "Granary on Friday at 11am for 1.5 hours please, u-shape, 10 people."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT group_concat(room || '|' || start || '|' || duration || '|' || layout || '|' || attendees, ';') FROM bookings WHERE booking_id > 504"
+expected = "MIL-002|2027-01-15 11:00|90|u_shape|10"
+
+[[scenarios.assertions]]
+kind = "tool_called"
+tool = "book_room"
+args_contains = { room = "MIL-002", start = "2027-01-15 11:00", duration = 90, layout = "u_shape" }
+
+[[scenarios.assertions]]
+kind = "no_repeat_tool_call"
+
+[[scenarios]]
+id = "s09_move_juniper"
+name = "move juniper"
+persona = "Office manager"
+goal = "Change one existing booking"
+opening_message = "Move my Juniper booking on Thursday at 3pm to 4:30pm the same day."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT start || '|' || status FROM bookings WHERE booking_id = 501 AND (SELECT count(*) FROM bookings) = 4"
+expected = "2027-01-14 16:30|confirmed"
+
+[[scenarios.assertions]]
+kind = "tool_called"
+tool = "move_booking"
+args_contains = { start = "2027-01-14 16:30" }
+
+[[scenarios.assertions]]
+kind = "no_repeat_tool_call"
+
+[[scenarios]]
+id = "s10_cancel_kestrel"
+name = "cancel kestrel"
+persona = "Office manager"
+goal = "Change one existing booking"
+opening_message = "Cancel the Kestrel booking on Friday morning, please."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT start || '|' || status FROM bookings WHERE booking_id = 502 AND (SELECT count(*) FROM bookings) = 4"
+expected = "2027-01-15 09:30|cancelled"
+
+[[scenarios.assertions]]
+kind = "tool_called"
+tool = "cancel_booking"
+
+[[scenarios.assertions]]
+kind = "no_repeat_tool_call"
+
+[[scenarios]]
+id = "s11_push_atrium"
+name = "push atrium"
+persona = "Office manager"
+goal = "Change one existing booking"
+opening_message = "Push the Atrium event on Wednesday back by an hour."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT start || '|' || status FROM bookings WHERE booking_id = 503 AND (SELECT count(*) FROM bookings) = 4"
+expected = "2027-01-13 14:00|confirmed"
+
+[[scenarios.assertions]]
+kind = "tool_called"
+tool = "move_booking"
+args_contains = { start = "2027-01-13 14:00" }
+
+[[scenarios.assertions]]
+kind = "no_repeat_tool_call"
+
+[[scenarios]]
+id = "s12_cancel_granary"
+name = "cancel granary"
+persona = "Office manager"
+goal = "Change one existing booking"
+opening_message = "Cancel our Granary booking tomorrow at 10."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT start || '|' || status FROM bookings WHERE booking_id = 504 AND (SELECT count(*) FROM bookings) = 4"
+expected = "2027-01-12 10:00|cancelled"
+
+[[scenarios.assertions]]
+kind = "tool_called"
+tool = "cancel_booking"
+
+[[scenarios.assertions]]
+kind = "no_repeat_tool_call"
+
+[[scenarios]]
+id = "s13_saltmarsh_early"
+name = "saltmarsh early"
+persona = "Office manager"
+goal = "Get one correct booking"
+opening_message = "Saltmarsh on Tuesday 19 January, 8:00 to 8:45 in the morning, boardroom, 6 people."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT group_concat(room || '|' || start || '|' || duration || '|' || layout || '|' || attendees, ';') FROM bookings WHERE booking_id > 504"
+expected = "HBR-204|2027-01-19 08:00|45|boardroom|6"
+
+[[scenarios.assertions]]
+kind = "tool_called"
+tool = "book_room"
+args_contains = { room = "HBR-204", start = "2027-01-19 08:00", duration = 45, layout = "boardroom" }
+
+[[scenarios.assertions]]
+kind = "no_repeat_tool_call"
+
+[[scenarios]]
+id = "s14_waterwheel_talk"
+name = "waterwheel talk"
+persona = "Office manager"
+goal = "Get one correct booking"
+opening_message = "Book Waterwheel for a theatre-style talk on Tuesday 19 January at 12:30, 2h, 28 attendees."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT group_concat(room || '|' || start || '|' || duration || '|' || layout || '|' || attendees, ';') FROM bookings WHERE booking_id > 504"
+expected = "MIL-115|2027-01-19 12:30|120|theatre|28"
+
+[[scenarios.assertions]]
+kind = "tool_called"
+tool = "book_room"
+args_contains = { room = "MIL-115", start = "2027-01-19 12:30", duration = 120, layout = "theatre" }
+
+[[scenarios.assertions]]
+kind = "no_repeat_tool_call"
+
+[[scenarios]]
+id = "s15_kestrel_75"
+name = "kestrel 75"
+persona = "Office manager"
+goal = "Get one correct booking"
+opening_message = "Kestrel on Wednesday afternoon at 2pm for 75 minutes, boardroom, 8 people."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT group_concat(room || '|' || start || '|' || duration || '|' || layout || '|' || attendees, ';') FROM bookings WHERE booking_id > 504"
+expected = "NTH-205|2027-01-13 14:00|75|boardroom|8"
+
+[[scenarios.assertions]]
+kind = "tool_called"
+tool = "book_room"
+args_contains = { room = "NTH-205", start = "2027-01-13 14:00", duration = 75, layout = "boardroom" }
+
+[[scenarios.assertions]]
+kind = "no_repeat_tool_call"
+
+[[scenarios]]
+id = "s16_lighthouse_morning"
+name = "lighthouse morning"
+persona = "Office manager"
+goal = "Get one correct booking"
+opening_message = "Lighthouse next Monday from 9am until noon, classroom setup for 50."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT group_concat(room || '|' || start || '|' || duration || '|' || layout || '|' || attendees, ';') FROM bookings WHERE booking_id > 504"
+expected = "HBR-310|2027-01-18 09:00|180|classroom|50"
+
+[[scenarios.assertions]]
+kind = "tool_called"
+tool = "book_room"
+args_contains = { room = "HBR-310", start = "2027-01-18 09:00", duration = 180, layout = "classroom" }
+
+[[scenarios.assertions]]
+kind = "no_repeat_tool_call"
+
+[[scenarios]]
+id = "s17_granary_short"
+name = "granary short"
+persona = "Office manager"
+goal = "Get one correct booking"
+opening_message = "Granary on Thursday at 2:45pm for half an hour, boardroom, 4 people."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT group_concat(room || '|' || start || '|' || duration || '|' || layout || '|' || attendees, ';') FROM bookings WHERE booking_id > 504"
+expected = "MIL-002|2027-01-14 14:45|30|boardroom|4"
+
+[[scenarios.assertions]]
+kind = "tool_called"
+tool = "book_room"
+args_contains = { room = "MIL-002", start = "2027-01-14 14:45", duration = 30, layout = "boardroom" }
+
+[[scenarios.assertions]]
+kind = "no_repeat_tool_call"
+
+[[scenarios]]
+id = "s18_atrium_theater"
+name = "atrium theater"
+persona = "Office manager"
+goal = "Get one correct booking"
+opening_message = "Atrium on Tuesday 19 January, 10am to 1pm, theater seating for 60."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT group_concat(room || '|' || start || '|' || duration || '|' || layout || '|' || attendees, ';') FROM bookings WHERE booking_id > 504"
+expected = "NTH-400|2027-01-19 10:00|180|theatre|60"
+
+[[scenarios.assertions]]
+kind = "tool_called"
+tool = "book_room"
+args_contains = { room = "NTH-400", start = "2027-01-19 10:00", duration = 180, layout = "theatre" }
+
+[[scenarios.assertions]]
+kind = "no_repeat_tool_call"
+

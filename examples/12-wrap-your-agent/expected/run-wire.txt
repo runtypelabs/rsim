@@ -1,0 +1,26 @@
+  plan: 44 scenarios × 2 trials │ unseen loss bound if all pairs tie: 8.04 pts; estimated resolution ±18.39 pts at 80% power if 20% change
+
+rsim fernhill-lending-desk (run_52f9f78fc7) │ 176 episodes (0 cached, 0 pruned) │ 54.34s │ $0.1308
+  VARIANT                  SCORED   UNSCORED      PASS    PASS^2        SOURCE MEAN [RANGE]  W / L / T      DIRECTION     COST
+  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  lending agent             88/88     0 (0%)    100.0%    100.0%                          —          —       BASELINE  $0.0676
+  lending agent + brevi…    88/88     0 (0%)    100.0%    100.0%         +0% [95%: -9%,+9%]     0/0/88   NOT DETECTED  $0.0632
+  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Control: lending agent │ 100.0% pass │ by trial 100% / 100% │ spread 0.0 pts │ 0% of scenarios flipped between trials │ 100% passed every trial
+  lending agent + brevity line vs lending agent: trials: 0 only lending agent + brevity line passed, 0 only baseline passed, 88 both, 0 neither │ clusters: 0 only lending agent + brevity line, 0 only baseline │ no conclusion (fewer than 10 clusters that changed) │ source mean 95% confidence range -9% to +9% (44 clusters)
+      tool_calls: mean +0.0227 (interval -0.0795 to +0.1364), median +0.0000 per scenario (4 up, 37 same, 3 down)
+      model_calls: mean -0.1364 (interval -0.2727 to +0.0114), median +0.0000 per scenario (4 up, 28 same, 12 down)
+      cost_usd: mean -0.0001 (interval -0.0001 to -0.0000), median -0.0000 per scenario (11 up, 0 same, 33 down)
+      latency_ms_per_turn: mean -714.4659 (interval -941.3295 to -475.3295), median -761.2500 per scenario (6 up, 0 same, 38 down)
+  lending agent observed: 88 of 88 episodes scheduled scored │ 88 passed, 0 failed │ 44 independent sources, 44 scenarios │ 88 fresh, 0 reused
+  lending agent + brevity line: insufficient evidence │ needs better than the baseline │ difference +0.0 pts │ source mean +0.0 pts, at worst -9.48 (97.5% bound) │ interval half-width 9.48 pts │ floor with more trials: ±9.48 pts with 44 independent sources
+      observed: 88 comparable pairs of 88 scheduled │ 44 independent sources, 44 scenarios │ pairs: 0 better, 0 worse, 88 same │ sources: 0 improved on every pair, 0 harmed │ 88 fresh, 0 reused │ scope: 88 end to end
+      release: not requested │ No release decision was requested, so nothing is approved. Exact sign test at a 2.50% error rate: 0 of 44 independent sources improved on every pair against 0 harmed (p=1.0000). Approval needs more sources improved on every pair relative to those harmed (one-sided sign test).
+      next: The two arms scored the same, so no run size would show the candidate is better. To check that it is no worse, state a margin.
+  lending agent: critical checks passed in all 50 episodes │ the share of independent sources with a failure could still be up to 11.3%
+  lending agent + brevity line: critical checks passed in all 50 episodes │ the share of independent sources with a failure could still be up to 11.3%
+  scope: 176 of 176 episodes ran end to end
+  release decision: not requested │ No release decision was requested. A zero exit status means the run finished and its checks did not regress; it is not approval.
+  html: .rsim-out/report.html
+  out:  .rsim-out
+exit=0

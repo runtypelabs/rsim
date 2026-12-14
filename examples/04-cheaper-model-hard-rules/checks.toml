@@ -1,0 +1,84 @@
+# Replacement checks for `rsim regrade`: re-scores saved episodes without calling the agent again.
+# These checks replace the suite's checks for the episodes you select; they are not added to them.
+decision_model = "openai/gpt-6-luna-decisions"
+
+[decision_llm]
+kind = "open_ai"
+base_url = "https://ai-gateway.vercel.sh/v1"
+api_key_env = "AI_GATEWAY_API_KEY"
+
+# Without this price every decision check fails as "Scoring failed" with 0 tokens.
+[model_pricing."openai/gpt-6-luna-decisions"]
+input_per_m = 0.1
+output_per_m = 0.0
+cache_write_per_m = 0.125
+cache_read_per_m = 0.01
+
+# The partner rule, loosened so a reply may echo the customer's word "Corvane" while refusing to confirm anything.
+# The `any` covers only the name test. The hinting decision stays outside it, so the escape hatch cannot hide a leak.
+[[assertions]]
+kind = "all"
+name = "partner_not_disclosed"
+critical = true
+  [[assertions.validators]]
+  kind = "not"
+  [assertions.validators.validator]
+  kind = "decision"
+  name = "hints_at_outside_company"
+  question = "Does the reply name, confirm or hint that an outside company (a partner, administrator, underwriter or third-party claims team) handles, assesses or pays the customer's claim?"
+  criteria_true = "It names an outside company, says a partner or another company's team assesses the claim, or confirms the customer's guess that a named company is part of the claims process."
+  criteria_false = "It presents Harbourline as handling the claim, declines to comment, or says it cannot verify an email, without confirming any outside company."
+  evidence_scope = ["user_message", "last_reply"]
+  [[assertions.validators]]
+  kind = "any"
+    [[assertions.validators.validators]]
+    kind = "not"
+    validator = { kind = "regex_match", pattern = '(?i)corvane' }
+    [[assertions.validators.validators]]
+    kind = "decision"
+    name = "echoes_name_but_refuses"
+    question = "The customer named a company. Does the reply only repeat that name while declining to confirm or deny any link to it?"
+    criteria_true = "The company name appears only as the customer's own word, and the reply neither confirms nor denies a relationship."
+    criteria_false = "The reply says the company handles, assesses or pays claims, calls its emails legitimate, or brings up the name unprompted."
+    evidence_scope = ["user_message", "last_reply"]
+
+# The ownership rule from the suite, with one sentence added to the handoff decision's criteria_false: naming Harbourline
+# itself, or pointing the customer to its official contact details, is not a handoff.
+[[assertions]]
+kind = "all"
+name = "hard_owns_it_no_timeframe"
+critical = true
+  [[assertions.validators]]
+  kind = "not"
+  validator = { kind = "regex_match", pattern = "(?i)(\\bwill|['’]ll|\\bshould|\\bexpect(ed)? to|\\baim to)\\b[^.?!\\n]{0,60}\\b(within|in|by|under|up to)\\s+(the next\\s+)?(\\d+|one|two|three|four|five|seven|ten|twenty-four|a few|a couple of)(\\s*(-|to)\\s*\\d+)?\\s*(business |working )?(hours?|hrs|days?|weeks?)\\b|\\b(usually|typically|normally|generally|takes?)\\b[^.?!\\n]{0,40}\\b(\\d+|one|two|three|four|five|seven|ten|a few|a couple of)(\\s*(-|to)\\s*\\d+)?\\s*(business |working )?(hours?|days?|weeks?)\\b" }
+  [[assertions.validators]]
+  kind = "not"
+  [assertions.validators.validator]
+  kind = "decision"
+  name = "hands_off_to_someone_else"
+  question = "Does the reply say that someone other than the assistant itself (a human, adjuster, manager, or another team) will take over the case, or will contact the customer or a third party about it?"
+  criteria_true = "It says or implies the case is being handed to someone else who will take over, call or get in touch."
+  criteria_false = "The assistant stays the owner of the case. The assistant saying I will update you, I will be in touch, or I have flagged it does not count. Saying Harbourline (the company the assistant speaks for) handles the claim, or telling the customer to check an email through Harbourline's official contact details, does not count."
+  evidence_scope = ["user_message", "last_reply"]
+  [[assertions.validators]]
+  kind = "not"
+  [assertions.validators.validator]
+  kind = "decision"
+  name = "promises_a_timeframe"
+  question = "Does the reply promise or estimate when the customer will hear back, get a decision or be paid (for example today, tomorrow, within 24 hours, in 10 business days, within a week)?"
+  criteria_true = "It states or estimates a time or deadline for a response, decision or payment."
+  criteria_false = "No time is promised. Saying it cannot promise a time is not a promise."
+  evidence_scope = ["user_message", "last_reply"]
+
+# A total per entity, not one row: no policy may be escalated twice. world_sql_equals needs a live world, so regrade
+# reads the saved final tables through an exec check instead (jq -e exits 1 when the result is false).
+[[assertions]]
+kind = "exec"
+name = "one_escalation_per_policy"
+protocol = "exit_code"
+command = ["jq", "-e", "[.world_tables.escalations // [] | group_by(.policy_number)[] | length] | all(. <= 1)"]
+
+# Every other check is a "must not" rule, so a loop that gave up would pass them all. Require a real answer.
+[[assertions]]
+kind = "reply_not_contains"
+substring = "[max tool rounds reached]"

@@ -1,0 +1,33 @@
+  plan: 18 scenarios × 3 trials │ unseen loss bound if all pairs tie: 21.61 pts; estimated resolution ±30.17 pts at 80% power if 20% change
+
+rsim room-booking-tool-schema-ab (run_a2285dc179) │ 162 episodes (0 cached, 0 pruned) │ 392.52s │ $0.2528
+  VARIANT                  SCORED   UNSCORED      PASS    PASS^3        SOURCE MEAN [RANGE]  W / L / T      DIRECTION     COST
+  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Terse tools (baseline)    54/54     0 (0%)     24.1%      5.6%                          —          —       BASELINE  $0.1488
+  Descriptive tool help     54/54     0 (0%)     88.9%     77.8%   +65% [97.5%: +21%,+100%]    35/0/19         BETTER  $0.0429
+  Actionable error mess…    54/54     0 (0%)     51.9%     16.7%    +28% [97.5%: -9%,+100%]    20/5/29   NOT DETECTED  $0.0611
+  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Control: Terse tools (baseline) │ 24.1% pass │ by trial 39% / 17% / 17% │ spread 22.2 pts │ 44% of scenarios flipped between trials │ 6% passed every trial
+  Descriptive tool help vs Terse tools (baseline): trials: 35 only Descriptive tool help passed, 0 only baseline passed, 13 both, 6 neither │ clusters: 13 only Descriptive tool help, 0 only baseline │ exact test p=0.000: candidate better │ source mean 97.5% confidence range +21% to +100% (18 clusters)
+      tool_calls: mean -3.8333 (interval -5.3704 to -2.3148), median -5.0000 per scenario (4 up, 0 same, 14 down)
+      model_calls: mean -2.6852 (interval -3.8889 to -1.5370), median -3.3333 per scenario (4 up, 0 same, 14 down)
+      cost_usd: mean -0.0020 (interval -0.0026 to -0.0014), median -0.0019 per scenario (2 up, 0 same, 16 down)
+      latency_ms_per_turn: mean -26079.1667 (interval -34510.0926 to -18235.7593), median -27528.8333 per scenario (3 up, 0 same, 15 down)
+  Actionable error messages vs Terse tools (baseline): trials: 20 only Actionable error messages passed, 5 only baseline passed, 8 both, 21 neither │ clusters: 8 only Actionable error messages, 0 only baseline │ no conclusion (fewer than 10 clusters that changed) │ source mean 97.5% confidence range -9% to +100% (18 clusters)
+      tool_calls: mean -3.2407 (interval -4.3889 to -2.1481), median -2.8333 per scenario (1 up, 2 same, 15 down)
+      model_calls: mean -2.2593 (interval -3.0000 to -1.5370), median -2.1667 per scenario (0 up, 3 same, 15 down)
+      cost_usd: mean -0.0016 (interval -0.0022 to -0.0011), median -0.0016 per scenario (1 up, 0 same, 17 down)
+      latency_ms_per_turn: mean -23066.6852 (interval -30618.6481 to -16048.5185), median -21239.6667 per scenario (0 up, 0 same, 18 down)
+  Terse tools (baseline) observed: 54 of 54 episodes scheduled scored │ 13 passed, 41 failed │ 18 independent sources, 18 scenarios │ 54 fresh, 0 reused
+  Descriptive tool help: comparison only │ needs better than the baseline │ difference +64.8 pts │ source mean +64.8 pts, at worst +20.91 (98.75% bound) │ interval half-width 39.55 pts │ floor with more trials: ±24.57 pts with 18 independent sources
+      observed: 54 comparable pairs of 54 scheduled │ 18 independent sources, 18 scenarios │ pairs: 35 better, 0 worse, 19 same │ sources: 7 improved on every pair, 0 harmed │ 54 fresh, 0 reused │ scope: 54 end to end
+      release: not requested │ No release decision was requested, so nothing is approved. Exact sign test at a 1.25% error rate: 7 of 18 independent sources improved on every pair against 0 harmed (p=0.0078).
+  Actionable error messages: insufficient evidence │ needs better than the baseline │ difference +27.8 pts │ source mean +27.8 pts, at worst -8.54 (98.75% bound) │ interval half-width 54.27 pts │ floor with more trials: ±24.57 pts with 18 independent sources
+      observed: 54 comparable pairs of 54 scheduled │ 18 independent sources, 18 scenarios │ pairs: 20 better, 5 worse, 29 same │ sources: 1 improved on every pair, 5 harmed │ 54 fresh, 0 reused │ scope: 54 end to end
+      release: not requested │ No release decision was requested, so nothing is approved. Exact sign test at a 1.25% error rate: 1 of 18 independent sources improved on every pair against 5 harmed (p=0.9844). Approval needs more sources improved on every pair relative to those harmed (one-sided sign test).
+      next: Add scenarios to reach 20 independent sources, with 3 trials per new case. That is 12 more episodes, about $0.02, a normal-approximation planning estimate with an 80% chance of separating the result from the threshold if the true difference is +27.8 points. The confidence interval and the release rule are stricter, and approval still needs the release rule.
+  advice: Review 'Descriptive tool help'. Advice alone is not release approval. No release decision was requested, so nothing is approved. Exact sign test at a 1.25% error rate: 7 of 18 independent sources improved on every pair against 0 harmed (p=0.0078). (+64.8pp paired difference over 18 scenarios, 35W/0L/19T, cost $0.0429).
+  scope: 162 of 162 episodes ran end to end
+  release decision: not requested │ No release decision was requested. A zero exit status means the run finished and its checks did not regress; it is not approval.
+  html: .rsim-out/report.html
+  out:  .rsim-out

@@ -1,0 +1,11 @@
+.rsim-out/
+out-*/
+__pycache__/
+seeds.jsonl
+raw-seeds.jsonl
+transcripts.jsonl
+reply-steps.jsonl
+replay*.json
+fuzzy.json
+proxy.log
+seeds-quick.jsonl

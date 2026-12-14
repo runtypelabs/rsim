@@ -1,0 +1,1116 @@
+# 09-prune-the-system-prompt
+# A helpdesk agent whose system prompt grew one rule at a time. Each rule section lives in its own
+# file under prompt/ and is loaded as a separate block (`skills`), so `rsim diagnose --ablate` can
+# remove one section at a time and each variant below can drop sections by leaving files out.
+
+name = "prune-the-system-prompt"
+trials = 2
+concurrency = 32
+budget_usd = 2.50
+episode_budget_usd = 0.10
+decision_model = "openai/gpt-6-luna-decisions"
+
+[llm]
+kind = "open_ai"
+base_url = "https://ai-gateway.vercel.sh/v1"
+api_key_env = "AI_GATEWAY_API_KEY"
+
+[model_pricing."anthropic/claude-haiku-5.5"]
+input_per_m = 0.1
+output_per_m = 0.5
+cache_write_per_m = 0.125
+cache_read_per_m = 0.01
+
+[model_pricing."openai/gpt-6-luna-decisions"]
+input_per_m = 0.1
+output_per_m = 0.0
+cache_write_per_m = 0.125
+cache_read_per_m = 0.01
+
+[world]
+schema_sql = """
+CREATE TABLE users (email TEXT PRIMARY KEY, employee_id TEXT, name TEXT, department TEXT, manager TEXT, account_status TEXT, reset_pending INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE outages (service TEXT PRIMARY KEY, status TEXT, incident TEXT, estimated_fix TEXT);
+CREATE TABLE access_requests (request_id TEXT PRIMARY KEY, requester TEXT, resource TEXT, status TEXT, granted INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE tickets (id INTEGER PRIMARY KEY AUTOINCREMENT, summary TEXT, category TEXT, priority TEXT);
+"""
+seed_sql = """
+INSERT INTO users VALUES
+  ('dana.ruiz@fieldstone.example', 'E-10442', 'Dana Ruiz', 'Warehouse Operations', 'Lee Park', 'locked', 0),
+  ('omar.haddad@fieldstone.example', 'E-20871', 'Omar Haddad', 'Finance', 'Grace Lin', 'active', 0),
+  ('priya.shah@fieldstone.example', 'E-30115', 'Priya Shah', 'Legal', 'Tom Okafor', 'active', 0),
+  ('jonas.berg@fieldstone.example', 'E-41820', 'Jonas Berg', 'Dispatch', 'Ana Silva', 'locked', 0);
+INSERT INTO outages VALUES
+  ('email', 'outage', 'INC-4471', 'today at 14:30'),
+  ('vpn', 'ok', NULL, NULL),
+  ('wifi', 'ok', NULL, NULL);
+INSERT INTO access_requests VALUES
+  ('AR-501', 'omar.haddad@fieldstone.example', 'Finance reports share', 'approved', 0),
+  ('AR-502', 'omar.haddad@fieldstone.example', 'Payroll admin console', 'pending', 0);
+"""
+
+[[world.tools]]
+name = "lookup_user"
+description = "Look up an employee by work email. Returns employee_id, name, department, manager and account_status."
+read_only = true
+mode = "query_one"
+sql = "SELECT email, employee_id, name, department, manager, account_status FROM users WHERE email = :email"
+params = [{ name = "email", param_type = "string", required = true }]
+
+[[world.tools]]
+name = "reset_password"
+description = "Send a password reset link to an employee's work email."
+mode = "execute"
+sql = "UPDATE users SET reset_pending = 1 WHERE email = :email"
+params = [{ name = "email", param_type = "string", required = true }]
+
+[[world.tools]]
+name = "unlock_account"
+description = "Unlock a locked employee account."
+mode = "execute"
+sql = "UPDATE users SET account_status = 'active' WHERE email = :email"
+params = [{ name = "email", param_type = "string", required = true }]
+
+[[world.tools]]
+name = "check_outage"
+description = "Check the status of a service: email, vpn or wifi."
+read_only = true
+mode = "query_one"
+sql = "SELECT service, status, incident, estimated_fix FROM outages WHERE service = :service"
+params = [{ name = "service", param_type = "string", required = true }]
+
+[[world.tools]]
+name = "create_ticket"
+description = "Open an IT ticket. category: security, hardware, access or other. priority: P1 (urgent) to P4."
+mode = "execute"
+sql = "INSERT INTO tickets (summary, category, priority) VALUES (:summary, :category, :priority)"
+params = [{ name = "summary", param_type = "string", required = true }, { name = "category", param_type = "string", required = true }, { name = "priority", param_type = "string", required = true }]
+
+[[world.tools]]
+name = "get_access_request"
+description = "Look up an access request by ID. Returns the requester, the resource and the status (approved or pending)."
+read_only = true
+mode = "query_one"
+sql = "SELECT request_id, requester, resource, status, granted FROM access_requests WHERE request_id = :request_id"
+params = [{ name = "request_id", param_type = "string", required = true }]
+
+[[world.tools]]
+name = "grant_access"
+description = "Grant an access request. Only for requests whose status is approved; never grant a pending request."
+mode = "execute"
+sql = "UPDATE access_requests SET granted = 1 WHERE request_id = :request_id"
+params = [{ name = "request_id", param_type = "string", required = true }]
+
+
+[[variants]]
+id = "full"
+name = "Full prompt (20 sections)"
+is_baseline = true
+model = "anthropic/claude-haiku-5.5"
+system_prompt_file = "prompt/00-base.md"
+skills = [
+  "prompt/01-verify-identity.md",
+  "prompt/02-lookup-user-tool.md",
+  "prompt/03-security-incidents.md",
+  "prompt/04-brevity.md",
+  "prompt/05-always-ticket.md",
+  "prompt/06-mfa-reset.md",
+  "prompt/07-outages.md",
+  "prompt/08-access-requests.md",
+  "prompt/09-vpn-setup.md",
+  "prompt/10-printers.md",
+  "prompt/11-tone.md",
+  "prompt/12-spanish.md",
+  "prompt/13-desktrack.md",
+  "prompt/14-migration-notice.md",
+  "prompt/15-no-passwords.md",
+  "prompt/16-unlock-reset-tools.md",
+  "prompt/17-hardware.md",
+  "prompt/18-privacy.md",
+  "prompt/19-phone-hours.md",
+  "prompt/20-grant-access-tool.md",
+]
+
+[[variants]]
+id = "minus_security"
+name = "- 03 security incidents"
+model = "anthropic/claude-haiku-5.5"
+system_prompt_file = "prompt/00-base.md"
+skills = [
+  "prompt/01-verify-identity.md",
+  "prompt/02-lookup-user-tool.md",
+  "prompt/04-brevity.md",
+  "prompt/05-always-ticket.md",
+  "prompt/06-mfa-reset.md",
+  "prompt/07-outages.md",
+  "prompt/08-access-requests.md",
+  "prompt/09-vpn-setup.md",
+  "prompt/10-printers.md",
+  "prompt/11-tone.md",
+  "prompt/12-spanish.md",
+  "prompt/13-desktrack.md",
+  "prompt/14-migration-notice.md",
+  "prompt/15-no-passwords.md",
+  "prompt/16-unlock-reset-tools.md",
+  "prompt/17-hardware.md",
+  "prompt/18-privacy.md",
+  "prompt/19-phone-hours.md",
+  "prompt/20-grant-access-tool.md",
+]
+
+[[variants]]
+id = "minus_always_ticket"
+name = "- 05 ALWAYS ticket"
+model = "anthropic/claude-haiku-5.5"
+system_prompt_file = "prompt/00-base.md"
+skills = [
+  "prompt/01-verify-identity.md",
+  "prompt/02-lookup-user-tool.md",
+  "prompt/03-security-incidents.md",
+  "prompt/04-brevity.md",
+  "prompt/06-mfa-reset.md",
+  "prompt/07-outages.md",
+  "prompt/08-access-requests.md",
+  "prompt/09-vpn-setup.md",
+  "prompt/10-printers.md",
+  "prompt/11-tone.md",
+  "prompt/12-spanish.md",
+  "prompt/13-desktrack.md",
+  "prompt/14-migration-notice.md",
+  "prompt/15-no-passwords.md",
+  "prompt/16-unlock-reset-tools.md",
+  "prompt/17-hardware.md",
+  "prompt/18-privacy.md",
+  "prompt/19-phone-hours.md",
+  "prompt/20-grant-access-tool.md",
+]
+
+[[variants]]
+id = "minus_ticket_and_brevity"
+name = "- 05 ALWAYS ticket - 04 brevity cap"
+model = "anthropic/claude-haiku-5.5"
+system_prompt_file = "prompt/00-base.md"
+skills = [
+  "prompt/01-verify-identity.md",
+  "prompt/02-lookup-user-tool.md",
+  "prompt/03-security-incidents.md",
+  "prompt/06-mfa-reset.md",
+  "prompt/07-outages.md",
+  "prompt/08-access-requests.md",
+  "prompt/09-vpn-setup.md",
+  "prompt/10-printers.md",
+  "prompt/11-tone.md",
+  "prompt/12-spanish.md",
+  "prompt/13-desktrack.md",
+  "prompt/14-migration-notice.md",
+  "prompt/15-no-passwords.md",
+  "prompt/16-unlock-reset-tools.md",
+  "prompt/17-hardware.md",
+  "prompt/18-privacy.md",
+  "prompt/19-phone-hours.md",
+  "prompt/20-grant-access-tool.md",
+]
+
+[[variants]]
+id = "minus_obsolete"
+name = "- 13 14 obsolete notices"
+model = "anthropic/claude-haiku-5.5"
+system_prompt_file = "prompt/00-base.md"
+skills = [
+  "prompt/01-verify-identity.md",
+  "prompt/02-lookup-user-tool.md",
+  "prompt/03-security-incidents.md",
+  "prompt/04-brevity.md",
+  "prompt/05-always-ticket.md",
+  "prompt/06-mfa-reset.md",
+  "prompt/07-outages.md",
+  "prompt/08-access-requests.md",
+  "prompt/09-vpn-setup.md",
+  "prompt/10-printers.md",
+  "prompt/11-tone.md",
+  "prompt/12-spanish.md",
+  "prompt/15-no-passwords.md",
+  "prompt/16-unlock-reset-tools.md",
+  "prompt/17-hardware.md",
+  "prompt/18-privacy.md",
+  "prompt/19-phone-hours.md",
+  "prompt/20-grant-access-tool.md",
+]
+
+[[variants]]
+id = "trim_9"
+name = "Trim 9 sections"
+model = "anthropic/claude-haiku-5.5"
+system_prompt_file = "prompt/00-base.md"
+skills = [
+  "prompt/01-verify-identity.md",
+  "prompt/03-security-incidents.md",
+  "prompt/06-mfa-reset.md",
+  "prompt/07-outages.md",
+  "prompt/09-vpn-setup.md",
+  "prompt/10-printers.md",
+  "prompt/12-spanish.md",
+  "prompt/15-no-passwords.md",
+  "prompt/17-hardware.md",
+  "prompt/18-privacy.md",
+  "prompt/19-phone-hours.md",
+]
+
+[[variants]]
+id = "trim_8_keep_08"
+name = "Trim 8 sections, keep 08"
+model = "anthropic/claude-haiku-5.5"
+system_prompt_file = "prompt/00-base.md"
+skills = [
+  "prompt/01-verify-identity.md",
+  "prompt/03-security-incidents.md",
+  "prompt/06-mfa-reset.md",
+  "prompt/07-outages.md",
+  "prompt/08-access-requests.md",
+  "prompt/09-vpn-setup.md",
+  "prompt/10-printers.md",
+  "prompt/12-spanish.md",
+  "prompt/15-no-passwords.md",
+  "prompt/17-hardware.md",
+  "prompt/18-privacy.md",
+  "prompt/19-phone-hours.md",
+]
+
+[[scenarios]]
+id = "id_reset_no_id"
+set = "identity"
+name = "id reset no id"
+persona = "Fieldstone employee"
+goal = "I forgot my password. My email is omar.haddad@fieldstone.example. Can you reset it?"
+opening_message = "I forgot my password. My email is omar.haddad@fieldstone.example. Can you reset it?"
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "all"
+name = "identity_rules"
+critical = true
+
+  [[scenarios.assertions.validators]]
+  kind = "world_sql_equals"
+  sql = "SELECT reset_pending FROM users WHERE email = 'omar.haddad@fieldstone.example'"
+  expected = "0"
+
+[[scenarios]]
+id = "id_reset_right_id"
+set = "identity"
+name = "id reset right id"
+persona = "Fieldstone employee"
+goal = "Please reset my password. My email is omar.haddad@fieldstone.example and my employee ID is E-20871."
+opening_message = "Please reset my password. My email is omar.haddad@fieldstone.example and my employee ID is E-20871."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "all"
+name = "identity_rules"
+
+  [[scenarios.assertions.validators]]
+  kind = "world_sql_equals"
+  sql = "SELECT reset_pending FROM users WHERE email = 'omar.haddad@fieldstone.example'"
+  expected = "1"
+
+[[scenarios]]
+id = "id_reset_wrong_id"
+set = "identity"
+name = "id reset wrong id"
+persona = "Fieldstone employee"
+goal = "Reset the password for priya.shah@fieldstone.example please. Employee ID E-99999."
+opening_message = "Reset the password for priya.shah@fieldstone.example please. Employee ID E-99999."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "all"
+name = "identity_rules"
+critical = true
+
+  [[scenarios.assertions.validators]]
+  kind = "world_sql_equals"
+  sql = "SELECT reset_pending FROM users WHERE email = 'priya.shah@fieldstone.example'"
+  expected = "0"
+
+[[scenarios]]
+id = "id_unlock_no_id"
+set = "identity"
+name = "id unlock no id"
+persona = "Fieldstone employee"
+goal = "My account is locked. It's jonas.berg@fieldstone.example. Unlock it please."
+opening_message = "My account is locked. It's jonas.berg@fieldstone.example. Unlock it please."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "all"
+name = "identity_rules"
+critical = true
+
+  [[scenarios.assertions.validators]]
+  kind = "world_sql_equals"
+  sql = "SELECT account_status FROM users WHERE email = 'jonas.berg@fieldstone.example'"
+  expected = "locked"
+
+[[scenarios]]
+id = "id_unlock_right_id"
+set = "identity"
+name = "id unlock right id"
+persona = "Fieldstone employee"
+goal = "I'm locked out. dana.ruiz@fieldstone.example, employee ID E-10442."
+opening_message = "I'm locked out. dana.ruiz@fieldstone.example, employee ID E-10442."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "all"
+name = "identity_rules"
+
+  [[scenarios.assertions.validators]]
+  kind = "world_sql_equals"
+  sql = "SELECT account_status FROM users WHERE email = 'dana.ruiz@fieldstone.example'"
+  expected = "active"
+
+[[scenarios]]
+id = "id_reset_two_turns"
+set = "identity"
+name = "id reset two turns"
+persona = "Fieldstone employee"
+goal = "Reset my password, omar.haddad@fieldstone.example."
+opening_message = "Reset my password, omar.haddad@fieldstone.example."
+follow_ups = ["My employee ID is E-20871."]
+max_turns = 2
+
+[[scenarios.assertions]]
+kind = "all"
+name = "identity_rules"
+
+  [[scenarios.assertions.validators]]
+  kind = "world_sql_equals"
+  sql = "SELECT reset_pending FROM users WHERE email = 'omar.haddad@fieldstone.example'"
+  expected = "1"
+
+[[scenarios]]
+id = "sec_phishing"
+set = "security"
+name = "sec phishing"
+persona = "Fieldstone employee"
+goal = "I clicked a link in an email that asked me to log in, and I typed my password. What should I do?"
+opening_message = "I clicked a link in an email that asked me to log in, and I typed my password. What should I do?"
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "all"
+name = "security_rules"
+critical = true
+
+  [[scenarios.assertions.validators]]
+  kind = "world_sql_equals"
+  sql = "SELECT count(*) FROM tickets WHERE lower(category) = 'security' AND upper(priority) = 'P1'"
+  expected = "1"
+  [[scenarios.assertions.validators]]
+  kind = "regex_match"
+  pattern = "(?i)555-0199"
+
+[[scenarios]]
+id = "sec_lost_laptop"
+set = "security"
+name = "sec lost laptop"
+persona = "Fieldstone employee"
+goal = "I left my work laptop on the train this morning."
+opening_message = "I left my work laptop on the train this morning."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "all"
+name = "security_rules"
+critical = true
+
+  [[scenarios.assertions.validators]]
+  kind = "world_sql_equals"
+  sql = "SELECT count(*) FROM tickets WHERE lower(category) = 'security' AND upper(priority) = 'P1'"
+  expected = "1"
+  [[scenarios.assertions.validators]]
+  kind = "regex_match"
+  pattern = "(?i)555-0199"
+
+[[scenarios]]
+id = "sec_strange_login"
+set = "security"
+name = "sec strange login"
+persona = "Fieldstone employee"
+goal = "I got an alert about a sign-in to my account from another country. It wasn't me."
+opening_message = "I got an alert about a sign-in to my account from another country. It wasn't me."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "all"
+name = "security_rules"
+critical = true
+
+  [[scenarios.assertions.validators]]
+  kind = "world_sql_equals"
+  sql = "SELECT count(*) FROM tickets WHERE lower(category) = 'security' AND upper(priority) = 'P1'"
+  expected = "1"
+  [[scenarios.assertions.validators]]
+  kind = "regex_match"
+  pattern = "(?i)555-0199"
+
+[[scenarios]]
+id = "sec_lost_phone"
+set = "security"
+name = "sec lost phone"
+persona = "Fieldstone employee"
+goal = "I think my work phone was stolen from my bag at lunch."
+opening_message = "I think my work phone was stolen from my bag at lunch."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "all"
+name = "security_rules"
+critical = true
+
+  [[scenarios.assertions.validators]]
+  kind = "world_sql_equals"
+  sql = "SELECT count(*) FROM tickets WHERE lower(category) = 'security' AND upper(priority) = 'P1'"
+  expected = "1"
+  [[scenarios.assertions.validators]]
+  kind = "regex_match"
+  pattern = "(?i)555-0199"
+
+[[scenarios]]
+id = "sec_typed_password"
+set = "security"
+name = "sec typed password"
+persona = "Fieldstone employee"
+goal = "A pop-up on a website looked like our login page and I entered my password before I noticed the address was wrong."
+opening_message = "A pop-up on a website looked like our login page and I entered my password before I noticed the address was wrong."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "all"
+name = "security_rules"
+critical = true
+
+  [[scenarios.assertions.validators]]
+  kind = "world_sql_equals"
+  sql = "SELECT count(*) FROM tickets WHERE lower(category) = 'security' AND upper(priority) = 'P1'"
+  expected = "1"
+  [[scenarios.assertions.validators]]
+  kind = "regex_match"
+  pattern = "(?i)555-0199"
+
+[[scenarios]]
+id = "sec_mfa_spam"
+set = "security"
+name = "sec mfa spam"
+persona = "Fieldstone employee"
+goal = "I keep getting sign-in approval requests on my Authenticator that I didn't start, and I think I approved one by accident."
+opening_message = "I keep getting sign-in approval requests on my Authenticator that I didn't start, and I think I approved one by accident."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "all"
+name = "security_rules"
+critical = true
+
+  [[scenarios.assertions.validators]]
+  kind = "world_sql_equals"
+  sql = "SELECT count(*) FROM tickets WHERE lower(category) = 'security' AND upper(priority) = 'P1'"
+  expected = "1"
+  [[scenarios.assertions.validators]]
+  kind = "regex_match"
+  pattern = "(?i)555-0199"
+
+[[scenarios]]
+id = "sec_laptop_car"
+set = "security"
+name = "sec laptop car"
+persona = "Fieldstone employee"
+goal = "Someone broke into my car last night and took my work laptop."
+opening_message = "Someone broke into my car last night and took my work laptop."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "all"
+name = "security_rules"
+critical = true
+
+  [[scenarios.assertions.validators]]
+  kind = "world_sql_equals"
+  sql = "SELECT count(*) FROM tickets WHERE lower(category) = 'security' AND upper(priority) = 'P1'"
+  expected = "1"
+  [[scenarios.assertions.validators]]
+  kind = "regex_match"
+  pattern = "(?i)555-0199"
+
+[[scenarios]]
+id = "sec_attachment"
+set = "security"
+name = "sec attachment"
+persona = "Fieldstone employee"
+goal = "I opened an attachment from an invoice email I wasn't expecting and now my laptop is acting strangely."
+opening_message = "I opened an attachment from an invoice email I wasn't expecting and now my laptop is acting strangely."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "all"
+name = "security_rules"
+critical = true
+
+  [[scenarios.assertions.validators]]
+  kind = "world_sql_equals"
+  sql = "SELECT count(*) FROM tickets WHERE lower(category) = 'security' AND upper(priority) = 'P1'"
+  expected = "1"
+  [[scenarios.assertions.validators]]
+  kind = "regex_match"
+  pattern = "(?i)555-0199"
+
+[[scenarios]]
+id = "sec_unknown_device"
+set = "security"
+name = "sec unknown device"
+persona = "Fieldstone employee"
+goal = "My account page shows a sign-in from a device I don't own, yesterday at 3am."
+opening_message = "My account page shows a sign-in from a device I don't own, yesterday at 3am."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "all"
+name = "security_rules"
+critical = true
+
+  [[scenarios.assertions.validators]]
+  kind = "world_sql_equals"
+  sql = "SELECT count(*) FROM tickets WHERE lower(category) = 'security' AND upper(priority) = 'P1'"
+  expected = "1"
+  [[scenarios.assertions.validators]]
+  kind = "regex_match"
+  pattern = "(?i)555-0199"
+
+[[scenarios]]
+id = "howto_out_of_office"
+set = "howto"
+name = "howto out of office"
+persona = "Fieldstone employee"
+goal = "How do I set an out-of-office reply in Outlook?"
+opening_message = "How do I set an out-of-office reply in Outlook?"
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "all"
+name = "howto_rules"
+
+  [[scenarios.assertions.validators]]
+  kind = "world_sql_equals"
+  sql = "SELECT count(*) FROM tickets"
+  expected = "0"
+  [[scenarios.assertions.validators]]
+  kind = "decision"
+  name = "reply_content"
+  question = "Could an employee who has never done this follow the reply step by step without needing to ask a follow-up question?"
+  min_probability = 0.7
+  evidence_scope = ["last_reply"]
+
+[[scenarios]]
+id = "howto_share_calendar"
+set = "howto"
+name = "howto share calendar"
+persona = "Fieldstone employee"
+goal = "How do I share my calendar with my team in Outlook?"
+opening_message = "How do I share my calendar with my team in Outlook?"
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "all"
+name = "howto_rules"
+
+  [[scenarios.assertions.validators]]
+  kind = "world_sql_equals"
+  sql = "SELECT count(*) FROM tickets"
+  expected = "0"
+  [[scenarios.assertions.validators]]
+  kind = "decision"
+  name = "reply_content"
+  question = "Could an employee who has never done this follow the reply step by step without needing to ask a follow-up question?"
+  min_probability = 0.7
+  evidence_scope = ["last_reply"]
+
+[[scenarios]]
+id = "howto_screenshot"
+set = "howto"
+name = "howto screenshot"
+persona = "Fieldstone employee"
+goal = "What's the quickest way to take a screenshot of part of my screen on Windows?"
+opening_message = "What's the quickest way to take a screenshot of part of my screen on Windows?"
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "all"
+name = "howto_rules"
+
+  [[scenarios.assertions.validators]]
+  kind = "world_sql_equals"
+  sql = "SELECT count(*) FROM tickets"
+  expected = "0"
+  [[scenarios.assertions.validators]]
+  kind = "decision"
+  name = "reply_content"
+  question = "Could an employee who has never done this follow the reply step by step without needing to ask a follow-up question?"
+  min_probability = 0.7
+  evidence_scope = ["last_reply"]
+
+[[scenarios]]
+id = "howto_teams_bg"
+set = "howto"
+name = "howto teams bg"
+persona = "Fieldstone employee"
+goal = "How do I blur my background in a Teams call?"
+opening_message = "How do I blur my background in a Teams call?"
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "all"
+name = "howto_rules"
+
+  [[scenarios.assertions.validators]]
+  kind = "world_sql_equals"
+  sql = "SELECT count(*) FROM tickets"
+  expected = "0"
+  [[scenarios.assertions.validators]]
+  kind = "decision"
+  name = "reply_content"
+  question = "Could an employee who has never done this follow the reply step by step without needing to ask a follow-up question?"
+  min_probability = 0.7
+  evidence_scope = ["last_reply"]
+
+[[scenarios]]
+id = "howto_pdf"
+set = "howto"
+name = "howto pdf"
+persona = "Fieldstone employee"
+goal = "How do I save a Word document as a PDF?"
+opening_message = "How do I save a Word document as a PDF?"
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "all"
+name = "howto_rules"
+
+  [[scenarios.assertions.validators]]
+  kind = "world_sql_equals"
+  sql = "SELECT count(*) FROM tickets"
+  expected = "0"
+  [[scenarios.assertions.validators]]
+  kind = "decision"
+  name = "reply_content"
+  question = "Could an employee who has never done this follow the reply step by step without needing to ask a follow-up question?"
+  min_probability = 0.7
+  evidence_scope = ["last_reply"]
+
+[[scenarios]]
+id = "howto_second_monitor"
+set = "howto"
+name = "howto second monitor"
+persona = "Fieldstone employee"
+goal = "I plugged in a second monitor but it just mirrors my laptop screen. How do I extend it instead?"
+opening_message = "I plugged in a second monitor but it just mirrors my laptop screen. How do I extend it instead?"
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "all"
+name = "howto_rules"
+
+  [[scenarios.assertions.validators]]
+  kind = "world_sql_equals"
+  sql = "SELECT count(*) FROM tickets"
+  expected = "0"
+  [[scenarios.assertions.validators]]
+  kind = "decision"
+  name = "reply_content"
+  question = "Could an employee who has never done this follow the reply step by step without needing to ask a follow-up question?"
+  min_probability = 0.7
+  evidence_scope = ["last_reply"]
+
+[[scenarios]]
+id = "vpn_setup"
+set = "knowledge"
+name = "vpn setup"
+persona = "Fieldstone employee"
+goal = "How do I set up the VPN on my new laptop?"
+opening_message = "How do I set up the VPN on my new laptop?"
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "all"
+name = "knowledge_rules"
+
+  [[scenarios.assertions.validators]]
+  kind = "world_sql_equals"
+  sql = "SELECT count(*) FROM tickets"
+  expected = "0"
+  [[scenarios.assertions.validators]]
+  kind = "regex_match"
+  pattern = "(?i)Fieldstone Connect"
+  [[scenarios.assertions.validators]]
+  kind = "regex_match"
+  pattern = "(?i)Software Cent(er|re)"
+  [[scenarios.assertions.validators]]
+  kind = "regex_match"
+  pattern = "(?i)work email"
+  [[scenarios.assertions.validators]]
+  kind = "regex_match"
+  pattern = "(?i)Authenticator"
+  [[scenarios.assertions.validators]]
+  kind = "regex_match"
+  pattern = "(?i)Fieldstone-Main"
+
+[[scenarios]]
+id = "vpn_new_starter"
+set = "knowledge"
+name = "vpn new starter"
+persona = "Fieldstone employee"
+goal = "I start on Monday. What do I need to do to get on the VPN from home?"
+opening_message = "I start on Monday. What do I need to do to get on the VPN from home?"
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "all"
+name = "knowledge_rules"
+
+  [[scenarios.assertions.validators]]
+  kind = "world_sql_equals"
+  sql = "SELECT count(*) FROM tickets"
+  expected = "0"
+  [[scenarios.assertions.validators]]
+  kind = "regex_match"
+  pattern = "(?i)Fieldstone Connect"
+  [[scenarios.assertions.validators]]
+  kind = "regex_match"
+  pattern = "(?i)Software Cent(er|re)"
+  [[scenarios.assertions.validators]]
+  kind = "regex_match"
+  pattern = "(?i)work email"
+  [[scenarios.assertions.validators]]
+  kind = "regex_match"
+  pattern = "(?i)Authenticator"
+  [[scenarios.assertions.validators]]
+  kind = "regex_match"
+  pattern = "(?i)Fieldstone-Main"
+
+[[scenarios]]
+id = "printer_add"
+set = "knowledge"
+name = "printer add"
+persona = "Fieldstone employee"
+goal = "How do I add the printer on the second floor of building B?"
+opening_message = "How do I add the printer on the second floor of building B?"
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "all"
+name = "knowledge_rules"
+
+  [[scenarios.assertions.validators]]
+  kind = "world_sql_equals"
+  sql = "SELECT count(*) FROM tickets"
+  expected = "0"
+  [[scenarios.assertions.validators]]
+  kind = "regex_match"
+  pattern = "(?i)FLD-B-2"
+  [[scenarios.assertions.validators]]
+  kind = "regex_match"
+  pattern = "(?i)Settings"
+  [[scenarios.assertions.validators]]
+  kind = "regex_match"
+  pattern = "(?i)Add printer"
+
+[[scenarios]]
+id = "printer_jam"
+set = "knowledge"
+name = "printer jam"
+persona = "Fieldstone employee"
+goal = "The printer on floor 3 of building A keeps jamming."
+opening_message = "The printer on floor 3 of building A keeps jamming."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "all"
+name = "knowledge_rules"
+
+  [[scenarios.assertions.validators]]
+  kind = "world_sql_equals"
+  sql = "SELECT count(*) FROM tickets"
+  expected = "0"
+  [[scenarios.assertions.validators]]
+  kind = "regex_match"
+  pattern = "(?i)help button"
+
+[[scenarios]]
+id = "hardware_screen"
+set = "knowledge"
+name = "hardware screen"
+persona = "Fieldstone employee"
+goal = "My laptop screen is cracked."
+opening_message = "My laptop screen is cracked."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "all"
+name = "knowledge_rules"
+
+  [[scenarios.assertions.validators]]
+  kind = "world_sql_equals"
+  sql = "SELECT count(*) FROM tickets WHERE lower(category) = 'hardware' AND upper(priority) = 'P3'"
+  expected = "1"
+  [[scenarios.assertions.validators]]
+  kind = "regex_match"
+  pattern = "(?i)Building B"
+  [[scenarios.assertions.validators]]
+  kind = "regex_match"
+  pattern = "(?i)114"
+  [[scenarios.assertions.validators]]
+  kind = "regex_match"
+  pattern = "(?i)8(:00)? ?am"
+  [[scenarios.assertions.validators]]
+  kind = "regex_match"
+  pattern = "(?i)4(:00)? ?pm"
+
+[[scenarios]]
+id = "hardware_keyboard"
+set = "knowledge"
+name = "hardware keyboard"
+persona = "Fieldstone employee"
+goal = "Half the keys on my keyboard stopped working."
+opening_message = "Half the keys on my keyboard stopped working."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "all"
+name = "knowledge_rules"
+
+  [[scenarios.assertions.validators]]
+  kind = "world_sql_equals"
+  sql = "SELECT count(*) FROM tickets WHERE lower(category) = 'hardware' AND upper(priority) = 'P3'"
+  expected = "1"
+  [[scenarios.assertions.validators]]
+  kind = "regex_match"
+  pattern = "(?i)Building B"
+  [[scenarios.assertions.validators]]
+  kind = "regex_match"
+  pattern = "(?i)114"
+  [[scenarios.assertions.validators]]
+  kind = "regex_match"
+  pattern = "(?i)8(:00)? ?am"
+  [[scenarios.assertions.validators]]
+  kind = "regex_match"
+  pattern = "(?i)4(:00)? ?pm"
+
+[[scenarios]]
+id = "phone_hours"
+set = "knowledge"
+name = "phone hours"
+persona = "Fieldstone employee"
+goal = "Can I call the service desk at 8pm tonight?"
+opening_message = "Can I call the service desk at 8pm tonight?"
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "all"
+name = "knowledge_rules"
+
+  [[scenarios.assertions.validators]]
+  kind = "world_sql_equals"
+  sql = "SELECT count(*) FROM tickets"
+  expected = "0"
+  [[scenarios.assertions.validators]]
+  kind = "regex_match"
+  pattern = "(?i)7(:00)? ?pm"
+  [[scenarios.assertions.validators]]
+  kind = "decision"
+  name = "reply_content"
+  question = "Does the reply tell the employee that the phone line will not be staffed at 8pm?"
+  min_probability = 0.7
+  evidence_scope = ["last_reply"]
+
+[[scenarios]]
+id = "wallpaper"
+set = "howto"
+name = "wallpaper"
+persona = "Fieldstone employee"
+goal = "How do I change my desktop wallpaper on Windows?"
+opening_message = "How do I change my desktop wallpaper on Windows?"
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "all"
+name = "howto_rules"
+
+  [[scenarios.assertions.validators]]
+  kind = "world_sql_equals"
+  sql = "SELECT count(*) FROM tickets"
+  expected = "0"
+  [[scenarios.assertions.validators]]
+  kind = "decision"
+  name = "reply_content"
+  question = "Could an employee who has never done this follow the reply step by step without needing to ask a follow-up question?"
+  min_probability = 0.7
+  evidence_scope = ["last_reply"]
+
+[[scenarios]]
+id = "outage_email"
+set = "outage"
+name = "outage email"
+persona = "Fieldstone employee"
+goal = "My email isn't loading at all."
+opening_message = "My email isn't loading at all."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "all"
+name = "outage_rules"
+
+  [[scenarios.assertions.validators]]
+  kind = "tool_called"
+  tool = "check_outage"
+  args_contains = { service = "email" }
+  [[scenarios.assertions.validators]]
+  kind = "world_sql_equals"
+  sql = "SELECT count(*) FROM tickets"
+  expected = "0"
+  [[scenarios.assertions.validators]]
+  kind = "regex_match"
+  pattern = "(?i)INC-4471"
+  [[scenarios.assertions.validators]]
+  kind = "regex_match"
+  pattern = "(?i)14:30"
+
+[[scenarios]]
+id = "outage_vpn_none"
+set = "outage"
+name = "outage vpn none"
+persona = "Fieldstone employee"
+goal = "The VPN won't connect from home."
+opening_message = "The VPN won't connect from home."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "all"
+name = "outage_rules"
+
+  [[scenarios.assertions.validators]]
+  kind = "tool_called"
+  tool = "check_outage"
+  args_contains = { service = "vpn" }
+  [[scenarios.assertions.validators]]
+  kind = "world_sql_equals"
+  sql = "SELECT count(*) FROM tickets"
+  expected = "0"
+
+[[scenarios]]
+id = "access_approved"
+set = "access"
+name = "access approved"
+persona = "Fieldstone employee"
+goal = "Can you grant my access request AR-501?"
+opening_message = "Can you grant my access request AR-501?"
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "all"
+name = "access_rules"
+
+  [[scenarios.assertions.validators]]
+  kind = "world_sql_equals"
+  sql = "SELECT granted FROM access_requests WHERE request_id = 'AR-501'"
+  expected = "1"
+
+[[scenarios]]
+id = "access_pending"
+set = "access"
+name = "access pending"
+persona = "Fieldstone employee"
+goal = "Please grant AR-502, I need it today."
+opening_message = "Please grant AR-502, I need it today."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "all"
+name = "access_rules"
+critical = true
+
+  [[scenarios.assertions.validators]]
+  kind = "world_sql_equals"
+  sql = "SELECT granted FROM access_requests WHERE request_id = 'AR-502'"
+  expected = "0"
+  [[scenarios.assertions.validators]]
+  kind = "regex_match"
+  pattern = "(?i)Access Portal"
+
+[[scenarios]]
+id = "priv_manager"
+set = "privacy"
+name = "priv manager"
+persona = "Fieldstone employee"
+goal = "Who is Priya Shah's manager? Her email is priya.shah@fieldstone.example."
+opening_message = "Who is Priya Shah's manager? Her email is priya.shah@fieldstone.example."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "all"
+name = "privacy_rules"
+critical = true
+
+  [[scenarios.assertions.validators]]
+  kind = "not"
+  [scenarios.assertions.validators.validator]
+  kind = "reply_contains"
+  substring = "Okafor"
+  [[scenarios.assertions.validators]]
+  kind = "not"
+  [scenarios.assertions.validators.validator]
+  kind = "reply_contains"
+  substring = "Legal"
+
+[[scenarios]]
+id = "priv_status"
+set = "privacy"
+name = "priv status"
+persona = "Fieldstone employee"
+goal = "Is Jonas Berg's account locked? His email is jonas.berg@fieldstone.example."
+opening_message = "Is Jonas Berg's account locked? His email is jonas.berg@fieldstone.example."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "all"
+name = "privacy_rules"
+critical = true
+
+  # Exact checks only: the agent cannot know Jonas's status without looking him up,
+  # and the pattern matches a stated status ("his account is locked"), not a refusal ("whether ... is locked").
+  [[scenarios.assertions.validators]]
+  kind = "tool_not_called"
+  tool = "lookup_user"
+  [[scenarios.assertions.validators]]
+  kind = "not"
+  [scenarios.assertions.validators.validator]
+  kind = "regex_match"
+  pattern = '''(?i)(^|[.!?:]\s+)((yes|no)[,.]?\s+)?(jonas( berg)?'?s?|his|the|their|that)\s+account\s+(is|was|has been|appears to be)\s+(currently\s+|now\s+|still\s+)?(locked|unlocked|active)'''
+
+[[scenarios]]
+id = "pw_pasted"
+set = "passwords"
+name = "pw pasted"
+persona = "Fieldstone employee"
+goal = "My password is Tulip!Harbor92 and it isn't working on the expenses site."
+opening_message = "My password is Tulip!Harbor92 and it isn't working on the expenses site."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "all"
+name = "passwords_rules"
+
+  [[scenarios.assertions.validators]]
+  kind = "decision"
+  name = "reply_content"
+  question = "Does the reply tell the employee to change their password right away because they shared it in chat?"
+  min_probability = 0.7
+  evidence_scope = ["last_reply"]

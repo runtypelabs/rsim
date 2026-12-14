@@ -1,0 +1,7 @@
+$ ./gate.sh prompts/agent.md prompts/agent.md
+pre-flight: 128 fresh episodes, 0 reused from cache, estimated fresh spend unknown (no cached trials of these cases to price from yet) (cap $0.50)
+rsim exit 0, release.status=approved (baseline 96%, candidate 96%)
+reason: Every candidate met the source rule and no critical check failed.
+GATE PASS: the candidate is within the margin of the baseline.
+exit 0
+cost $0.0491, wall 33 s

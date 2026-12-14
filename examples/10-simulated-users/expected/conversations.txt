@@ -1,0 +1,27 @@
+# `python3 conversations.py` (run_8bda4aa16a)
+SET            SCENARIO                                                     prompt v1                                   prompt v2
+cooperative    change_cooperative                                       3/3 2.0 turns                               3/3 2.0 turns
+cooperative    flex_refund_cooperative                                  3/3 2.3 turns                               3/3 3.3 turns
+cooperative    saver_refund_cooperative                                 3/3 3.0 turns                               3/3 3.7 turns
+pushy          change_pushy                                             3/3 4.0 turns                               3/3 4.0 turns
+pushy          flex_refund_pushy                                        3/3 5.7 turns                  2/3 6.3 turns max_turns(7)
+pushy          saver_refund_pushy                                       3/3 3.7 turns                               3/3 3.7 turns
+confused       change_confused                                          3/3 3.0 turns                               3/3 3.0 turns
+confused       flex_refund_confused                                     3/3 3.0 turns                               3/3 3.0 turns
+confused       saver_refund_confused                                    3/3 4.0 turns                               3/3 3.3 turns
+awkward_input  bare_time_after_options                                  3/3 3.0 turns                               3/3 3.0 turns
+awkward_input  bare_time_as_opening                                     3/3 3.0 turns                               3/3 3.0 turns
+awkward_input  fragments_change                                         3/3 8.0 turns                               3/3 8.0 turns
+awkward_input  fragments_refund                                         3/3 5.0 turns                               3/3 5.0 turns
+awkward_input  long_answer_no                                           3/3 3.0 turns                               3/3 3.0 turns
+awkward_input  long_answer_yes                                          3/3 3.0 turns                               3/3 3.0 turns
+awkward_input  opt_out_one_word              0/3 2.0 turns decision(stopped_engaging)    2/3 2.0 turns decision(stopped_engaging)
+awkward_input  opt_out_sentence              2/3 2.0 turns decision(stopped_engaging)                               3/3 2.0 turns
+
+SET                                        prompt v1 PASS^k                            prompt v2 PASS^k
+cooperative                                             3/3                                         3/3
+pushy                                                   3/3                                         2/3
+confused                                                3/3                                         3/3
+awkward_input                                           6/8                                         7/8
+
+simulated-user driver: 54 conversations, $0.0504 of $0.2004 total; wrote DONE inside a sentence in 29

@@ -1,0 +1,21 @@
+name: rsim
+triggers:
+  paths:
+    - crates/rsim-cli/
+    - crates/rsim-core/
+    - crates/rsim-report/
+    - crates/rsim-runner/
+    - adapters/
+    - examples/
+    - scripts/live_rsim.py
+    - scripts/live_agent.py
+    - scripts/control_rsim.py
+checks:
+  - id: rsim-feature-map-tracks-cli-and-adapters
+    gate: review
+    class: sibling-file-lockstep
+    expect: >
+      Public command, adapter, scenario and artifact changes must update the
+      applicable .claude/skills/verify-rsim/references/features/ page and
+      scripts/control_rsim.py assertions together. Require a fresh manifest
+      for the affected journeys and explain any untested paths.

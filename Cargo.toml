@@ -1,0 +1,80 @@
+[workspace]
+resolver = "3"
+members = [
+  "crates/rsim-core",
+  "crates/rsim-report",
+  "crates/rsim-cli",
+  "crates/rsim-runner",
+  "crates/xtask",
+]
+default-members = ["crates/rsim-cli"]
+
+[workspace.package]
+version = "0.6.5"
+edition = "2024"
+license = "MIT"
+# Matches rust-toolchain.toml. Bump both together.
+rust-version = "1.100.1"
+# Releases ship as GitHub assets and npm packages, never through crates.io.
+publish = false
+
+[workspace.dependencies]
+# Internal crates.
+rsim-core = { path = "crates/rsim-core" }
+rsim-report = { path = "crates/rsim-report" }
+
+# Third-party crates: declare every one here and inherit it with `name.workspace = true`.
+anyhow = "1.0"
+axum = "0.8"
+chrono = { version = "0.4", features = ["serde"] }
+clap = { version = "4.6", features = ["derive"] }
+futures = "0.3"
+hex = "0.4"
+libc = "0.2"
+rand = "0.9"
+regex = "1.12"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
+rusqlite = { version = "0.41", features = ["bundled", "serialize"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"
+tempfile = "3"
+tokio = { version = "1.51", features = ["rt-multi-thread", "macros", "net", "time", "sync", "process", "io-util", "signal"] }
+tokio-util = "0.7"
+toml = "0.8"
+uuid = { version = "1.23", features = ["v4"] }
+
+# Lints every crate inherits (`[lints] workspace = true`). CI denies warnings, so
+# `warn` here fails the build there. Add a lint only once the workspace is clean for it.
+[workspace.lints.rust]
+unreachable_pub = "warn"
+
+[workspace.lints.clippy]
+# Suppressions must say why. Prefer `#[expect(lint, reason = "...")]`, which warns once the lint stops firing.
+allow_attributes_without_reason = "warn"
+# Tests may unwrap (see clippy.toml). Production code returns an error or uses `expect("why this cannot fail")`.
+unwrap_used = "warn"
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+undocumented_unsafe_blocks = "warn"
+
+# Line tables keep file:line in backtraces at a fraction of the compile and link cost of full debuginfo.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+# Full debuginfo for a debugger session: `cargo build --profile debugger`.
+[profile.debugger]
+inherits = "dev"
+debug = true
+
+[profile.debugger.package."*"]
+debug = true
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1

@@ -1,0 +1,4 @@
+.rsim-out/
+out-*/
+aa-runs/
+__pycache__/

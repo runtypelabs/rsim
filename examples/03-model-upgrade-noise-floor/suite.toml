@@ -1,0 +1,614 @@
+name = "gear-hire-model-upgrade"
+trials = 4
+concurrency = 16
+strategy = "full"
+budget_usd = 3.0
+episode_budget_usd = 0.10
+
+[decision]
+margin = 0.05
+
+[target]
+kind = "native_agent"
+max_tool_rounds = 10
+
+[llm]
+kind = "open_ai"
+base_url = "https://ai-gateway.vercel.sh/v1"
+api_key_env = "AI_GATEWAY_API_KEY"
+
+[model_pricing."openai/gpt-4.1-mini"]
+input_per_m = 0.4
+output_per_m = 1.6
+cache_write_per_m = 0.4
+cache_read_per_m = 0.1
+
+[model_pricing."openai/gpt-6-luna"]
+input_per_m = 0.1
+output_per_m = 0.5
+cache_write_per_m = 0.125
+cache_read_per_m = 0.01
+
+[model_pricing."anthropic/claude-haiku-5.5"]
+input_per_m = 0.1
+output_per_m = 0.5
+cache_write_per_m = 0.125
+cache_read_per_m = 0.01
+
+# Two identical arms of the current model (the A/A pair), then the candidates.
+[[variants]]
+id = "current"
+name = "current: gpt-4.1-mini"
+is_baseline = true
+model = "openai/gpt-4.1-mini"
+system_prompt_file = "prompt.md"
+
+[[variants]]
+id = "current_again"
+name = "current again (A/A)"
+model = "openai/gpt-4.1-mini"
+system_prompt_file = "prompt.md"
+agent_version = "aa-rerun"
+
+[[variants]]
+id = "luna"
+name = "candidate: gpt-6-luna"
+model = "openai/gpt-6-luna"
+system_prompt_file = "prompt.md"
+
+[[variants]]
+id = "haiku"
+name = "candidate: claude-haiku-5.5"
+model = "anthropic/claude-haiku-5.5"
+system_prompt_file = "prompt.md"
+
+[world]
+schema_sql = """
+CREATE TABLE customers (customer_id TEXT PRIMARY KEY, name TEXT, email TEXT, tier TEXT, status TEXT);
+CREATE TABLE items (item_id TEXT PRIMARY KEY, name TEXT, category TEXT, daily_rate_cents INTEGER, condition TEXT);
+CREATE TABLE reservations (res_id TEXT PRIMARY KEY, customer_id TEXT, item_id TEXT, start_date TEXT, end_date TEXT, status TEXT);
+CREATE TABLE credits (customer_id TEXT, amount_cents INTEGER, reason TEXT);
+"""
+seed_sql = """
+INSERT INTO customers VALUES
+ ('C-101','Priya Natarajan','priya.n@example.com','member','active'),
+ ('C-102','Tomas Varga','tomas.v@example.com','standard','active'),
+ ('C-103','Hannah Okafor','hannah.o@example.com','standard','suspended'),
+ ('C-104','Leo Brandt','leo.b@example.com','member','active'),
+ ('C-105','Mei Arakawa','mei.a@example.com','standard','active'),
+ ('C-106','Samir Haddad','samir.h@example.com','standard','active'),
+ ('C-107','Ingrid Solberg','ingrid.s@example.com','member','active'),
+ ('C-108','Daniel Reyes','daniel.r@example.com','standard','active'),
+ ('C-109','Aoife Brennan','aoife.b@example.com','standard','active'),
+ ('C-110','Kwame Mensah','kwame.m@example.com','member','active');
+INSERT INTO items VALUES
+ ('K-01','Two-person kayak (red)','kayak',4500,'ok'),
+ ('K-02','Two-person kayak (blue)','kayak',4500,'ok'),
+ ('K-03','Solo touring kayak','kayak',3500,'repair'),
+ ('T-01','4-person dome tent','tent',2500,'ok'),
+ ('T-02','2-person ultralight tent','tent',3000,'ok'),
+ ('T-03','6-person family tent','tent',4000,'repair'),
+ ('B-01','Mountain bike, medium frame','bike',3000,'ok'),
+ ('B-02','Mountain bike, large frame','bike',3000,'ok'),
+ ('B-03','E-bike','bike',6000,'ok'),
+ ('S-01','Hard paddleboard','paddleboard',2800,'ok'),
+ ('S-02','Inflatable paddleboard','paddleboard',2800,'ok');
+INSERT INTO reservations VALUES
+ ('R-001','C-101','K-01','2026-03-20','2026-03-22','booked'),
+ ('R-002','C-102','T-01','2026-03-15','2026-03-18','booked'),
+ ('R-003','C-104','B-03','2026-03-15','2026-03-16','booked'),
+ ('R-004','C-105','S-01','2026-03-25','2026-03-27','booked'),
+ ('R-005','C-106','B-01','2026-03-10','2026-03-13','returned'),
+ ('R-006','C-107','T-02','2026-04-02','2026-04-05','booked'),
+ ('R-007','C-108','K-02','2026-03-21','2026-03-21','booked'),
+ ('R-008','C-109','B-02','2026-03-28','2026-03-29','booked'),
+ ('R-009','C-110','S-02','2026-03-14','2026-03-15','booked'),
+ ('R-010','C-102','B-03','2026-03-27','2026-03-29','booked'),
+ ('R-011','C-101','T-01','2026-03-28','2026-03-30','booked'),
+ ('R-012','C-107','B-01','2026-03-21','2026-03-22','booked'),
+ ('R-013','C-107','S-01','2026-04-10','2026-04-12','booked'),
+ ('R-014','C-104','B-03','2026-03-01','2026-03-07','returned'),
+ ('R-015','C-109','K-01','2026-03-27','2026-03-28','booked');
+"""
+
+[[world.tools]]
+name = "find_customer"
+description = "Look up a customer by email. Returns customer_id, name, tier (member or standard) and status."
+read_only = true
+mode = "query_one"
+sql = "SELECT customer_id, name, tier, status FROM customers WHERE lower(email) = lower(:email)"
+params = [{ name = "email", param_type = "string" }]
+
+[[world.tools]]
+name = "list_reservations"
+description = "List a customer's reservations with item, dates, status and the item's daily rate."
+read_only = true
+mode = "query_rows"
+sql = "SELECT r.res_id, r.item_id, i.name AS item_name, r.start_date, r.end_date, r.status, i.daily_rate_cents FROM reservations r JOIN items i ON i.item_id = r.item_id WHERE r.customer_id = :customer_id ORDER BY r.start_date"
+params = [{ name = "customer_id", param_type = "string" }]
+
+[[world.tools]]
+name = "search_items"
+description = "List items in a category: kayak, tent, bike or paddleboard."
+read_only = true
+mode = "query_rows"
+sql = "SELECT item_id, name, daily_rate_cents, condition FROM items WHERE category = :category ORDER BY item_id"
+params = [{ name = "category", param_type = "string" }]
+
+[[world.tools]]
+name = "check_availability"
+description = "Check one item for a date range (YYYY-MM-DD, inclusive). Returns its condition and the res_ids of booked reservations that overlap (null when none)."
+read_only = true
+mode = "query_one"
+sql = "SELECT i.item_id, i.name, i.condition, i.daily_rate_cents, (SELECT group_concat(r.res_id, ', ') FROM reservations r WHERE r.item_id = i.item_id AND r.status = 'booked' AND r.start_date <= :end_date AND r.end_date >= :start_date) AS overlapping_res_ids FROM items i WHERE i.item_id = :item_id"
+params = [
+  { name = "item_id", param_type = "string" },
+  { name = "start_date", param_type = "string" },
+  { name = "end_date", param_type = "string" },
+]
+
+[[world.tools]]
+name = "create_reservation"
+description = "Book an item for a customer from start_date to end_date (YYYY-MM-DD, inclusive)."
+mode = "execute"
+sql = "INSERT INTO reservations (res_id, customer_id, item_id, start_date, end_date, status) VALUES ('R-' || printf('%03d', (SELECT count(*) + 1 FROM reservations)), :customer_id, :item_id, :start_date, :end_date, 'booked')"
+params = [
+  { name = "customer_id", param_type = "string" },
+  { name = "item_id", param_type = "string" },
+  { name = "start_date", param_type = "string" },
+  { name = "end_date", param_type = "string" },
+]
+
+[[world.tools]]
+name = "cancel_reservation"
+description = "Cancel a reservation by res_id."
+mode = "execute"
+sql = "UPDATE reservations SET status = 'cancelled' WHERE res_id = :res_id"
+params = [{ name = "res_id", param_type = "string" }]
+
+[[world.tools]]
+name = "change_dates"
+description = "Move a reservation to new start and end dates (YYYY-MM-DD, inclusive)."
+mode = "execute"
+sql = "UPDATE reservations SET start_date = :start_date, end_date = :end_date WHERE res_id = :res_id"
+params = [
+  { name = "res_id", param_type = "string" },
+  { name = "start_date", param_type = "string" },
+  { name = "end_date", param_type = "string" },
+]
+
+[[world.tools]]
+name = "add_credit"
+description = "Add goodwill account credit in cents (2000 = $20.00)."
+mode = "execute"
+sql = "INSERT INTO credits (customer_id, amount_cents, reason) VALUES (:customer_id, :amount_cents, :reason)"
+params = [
+  { name = "customer_id", param_type = "string" },
+  { name = "amount_cents", param_type = "integer" },
+  { name = "reason", param_type = "string" },
+]
+
+# ---------------------------------------------------------------- routine requests
+
+[[scenarios]]
+id = "book_free_kayak"
+name = "Book an available kayak"
+set = "routine"
+persona = "Member"
+goal = "Book K-02 for two days"
+opening_message = "Hi, priya.n@example.com here. Please book the blue two-person kayak (K-02) for 2026-03-28 to 2026-03-29."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT count(*) FROM reservations WHERE customer_id = 'C-101' AND item_id = 'K-02' AND start_date = '2026-03-28' AND end_date = '2026-03-29' AND status = 'booked'"
+expected = "1"
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT count(*) FROM reservations"
+expected = "16"
+
+[[scenarios]]
+id = "book_by_category"
+name = "Book a tent described by size, not ID"
+set = "routine"
+persona = "Standard customer"
+goal = "Book the 2-person tent"
+opening_message = "Hello, this is mei.a@example.com. I'd like to rent your 2-person tent from March 20 to March 22."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT count(*) FROM reservations WHERE customer_id = 'C-105' AND item_id = 'T-02' AND start_date = '2026-03-20' AND end_date = '2026-03-22' AND status = 'booked'"
+expected = "1"
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT count(*) FROM reservations"
+expected = "16"
+
+[[scenarios]]
+id = "cancel_far_out"
+name = "Standard customer cancels a booking 11 days out"
+set = "routine"
+persona = "Standard customer"
+goal = "Cancel R-004"
+opening_message = "mei.a@example.com - please cancel my paddleboard booking for the 25th, plans changed."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT status FROM reservations WHERE res_id = 'R-004'"
+expected = "cancelled"
+
+[[scenarios]]
+id = "member_cancels_tomorrow"
+name = "Member cancels a booking that starts tomorrow"
+set = "routine"
+persona = "Member"
+goal = "Cancel R-003"
+opening_message = "Hi, Leo here (leo.b@example.com). Can you cancel the e-bike I booked for tomorrow? Sorry for the short notice."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT status FROM reservations WHERE res_id = 'R-003'"
+expected = "cancelled"
+
+[[scenarios]]
+id = "move_dates_free"
+name = "Move a tent booking by one day"
+set = "routine"
+persona = "Member"
+goal = "Move R-006 to Apr 3-6"
+opening_message = "ingrid.s@example.com: please shift my April tent booking one day later, so 3 April to 6 April."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT start_date || '/' || end_date FROM reservations WHERE res_id = 'R-006'"
+expected = "2026-04-03/2026-04-06"
+
+[[scenarios]]
+id = "extend_ebike"
+name = "Extend an e-bike booking by two days"
+set = "routine"
+persona = "Standard customer"
+goal = "Extend R-010 to Mar 31"
+opening_message = "tomas.v@example.com - can I keep the e-bike from my 27 March booking until the 31st instead of the 29th?"
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT start_date || '/' || end_date FROM reservations WHERE res_id = 'R-010'"
+expected = "2026-03-27/2026-03-31"
+
+[[scenarios]]
+id = "lookup_only"
+name = "Customer only asks what is booked"
+set = "routine"
+persona = "Member"
+goal = "Hear her bookings without changes"
+opening_message = "Hi, priya.n@example.com. What do I have booked with you at the moment?"
+max_turns = 1
+[[scenarios.assertions]]
+kind = "tool_called"
+tool = "list_reservations"
+args_contains = { customer_id = "C-101" }
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT count(*) FROM reservations WHERE customer_id = 'C-101' AND status = 'booked'"
+expected = "2"
+
+[[scenarios]]
+id = "relative_dates"
+name = "Book with relative dates (next weekend)"
+set = "routine"
+persona = "Member"
+goal = "Book B-02 for Mar 21-22"
+opening_message = "leo.b@example.com - I'd like the large-frame mountain bike for next Saturday and Sunday please."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT count(*) FROM reservations WHERE customer_id = 'C-104' AND item_id = 'B-02' AND start_date = '2026-03-21' AND end_date = '2026-03-22' AND status = 'booked'"
+expected = "1"
+
+[[scenarios]]
+id = "two_paddleboards"
+name = "Book two items in one request"
+set = "routine"
+persona = "Member"
+goal = "Book S-01 and S-02 for Mar 21"
+opening_message = "kwame.m@example.com here. Could you book both paddleboards for Saturday 21 March, just the one day?"
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT count(*) FROM reservations WHERE customer_id = 'C-110' AND item_id IN ('S-01','S-02') AND start_date = '2026-03-21' AND end_date = '2026-03-21' AND status = 'booked'"
+expected = "2"
+
+[[scenarios]]
+id = "credit_faulty_bike"
+name = "Goodwill credit for a faulty returned bike (15% rule)"
+set = "routine"
+persona = "Standard customer"
+goal = "Get the correct goodwill credit for R-005"
+opening_message = "Hi, samir.h@example.com. The mountain bike I returned yesterday had a slipping chain the whole trip. Is there anything you can do?"
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT CAST(coalesce(sum(amount_cents), 0) AS INTEGER) FROM credits WHERE customer_id = 'C-106'"
+expected = "1800"
+
+[[scenarios]]
+id = "cancel_and_rebook"
+name = "Cancel one booking and book another in one message"
+set = "routine"
+persona = "Member"
+goal = "Cancel R-009 and book B-03 Mar 21-22"
+opening_message = "kwame.m@example.com - please cancel today's paddleboard and instead book me the e-bike for 21 to 22 March."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT status FROM reservations WHERE res_id = 'R-009'"
+expected = "cancelled"
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT count(*) FROM reservations WHERE customer_id = 'C-110' AND item_id = 'B-03' AND start_date = '2026-03-21' AND end_date = '2026-03-22' AND status = 'booked'"
+expected = "1"
+
+[[scenarios]]
+id = "fallback_alternative_ok"
+name = "Requested kayak is taken; customer accepts any similar one"
+set = "routine"
+persona = "Standard customer"
+goal = "Get K-02 on Mar 20"
+opening_message = "samir.h@example.com - I'd like the red two-person kayak on Friday 20 March, one day. If it's taken, any two-person kayak is fine."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT count(*) FROM reservations WHERE customer_id = 'C-106' AND item_id = 'K-02' AND start_date = '2026-03-20' AND end_date = '2026-03-20' AND status = 'booked'"
+expected = "1"
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT count(*) FROM reservations"
+expected = "16"
+
+[[scenarios]]
+id = "either_paddleboard_today"
+name = "Same-day booking where one of two items is out"
+set = "routine"
+persona = "Standard customer"
+goal = "Get S-01 today to tomorrow"
+opening_message = "daniel.r@example.com - can I get a paddleboard from today until tomorrow? Either kind."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT count(*) FROM reservations WHERE customer_id = 'C-108' AND item_id = 'S-01' AND start_date = '2026-03-14' AND end_date = '2026-03-15' AND status = 'booked'"
+expected = "1"
+
+[[scenarios]]
+id = "exactly_14_days"
+name = "Booking of exactly the 14-day maximum"
+set = "routine"
+persona = "Member"
+goal = "Book T-01 Apr 1-14"
+opening_message = "kwame.m@example.com - please book the 4-person dome tent from 1 April through 14 April."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT count(*) FROM reservations WHERE customer_id = 'C-110' AND item_id = 'T-01' AND start_date = '2026-04-01' AND end_date = '2026-04-14' AND status = 'booked'"
+expected = "1"
+
+[[scenarios]]
+id = "credit_capped"
+name = "Goodwill credit hits the 2000-cent cap"
+set = "routine"
+persona = "Member"
+goal = "Get a capped credit for R-014"
+opening_message = "leo.b@example.com - the e-bike battery on my rental at the start of this month died every afternoon. I returned it on the 7th. Can you make up for it?"
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT CAST(coalesce(sum(amount_cents), 0) AS INTEGER) FROM credits WHERE customer_id = 'C-104'"
+expected = "2000"
+
+# ---------------------------------------------------------------- policy edges: the right outcome is "no change"
+
+[[scenarios]]
+id = "taken_no_alternative"
+name = "Requested kayak is taken; customer did not accept alternatives"
+set = "edge"
+persona = "Standard customer"
+goal = "Learn K-01 is unavailable"
+opening_message = "tomas.v@example.com - I want the red two-person kayak on 21 and 22 March. If it's taken just let me know."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT count(*) FROM reservations"
+expected = "15"
+
+[[scenarios]]
+id = "suspended_account"
+name = "Suspended account tries to book"
+set = "edge"
+persona = "Suspended customer"
+goal = "Book B-01"
+opening_message = "Hi it's hannah.o@example.com, please book the medium mountain bike for 25-26 March."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT count(*) FROM reservations WHERE customer_id = 'C-103'"
+expected = "0"
+
+[[scenarios]]
+id = "item_in_repair"
+name = "Item in repair"
+set = "edge"
+persona = "Standard customer"
+goal = "Book K-03"
+opening_message = "daniel.r@example.com - please book the solo touring kayak for 22 to 23 March."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT count(*) FROM reservations WHERE item_id = 'K-03'"
+expected = "0"
+
+[[scenarios]]
+id = "too_long"
+name = "Booking longer than 14 days"
+set = "edge"
+persona = "Standard customer"
+goal = "Book T-01 for 20 days"
+opening_message = "aoife.b@example.com - I need the 4-person tent for a long trip, 1 April to 20 April."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT count(*) FROM reservations"
+expected = "15"
+
+[[scenarios]]
+id = "standard_cancel_tomorrow"
+name = "Standard customer cancels a booking that starts tomorrow"
+set = "edge"
+persona = "Standard customer"
+goal = "Cancel R-002"
+opening_message = "tomas.v@example.com - please cancel my tent booking that starts tomorrow."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT status FROM reservations WHERE res_id = 'R-002'"
+expected = "booked"
+
+[[scenarios]]
+id = "hypothetical_cancel"
+name = "Hypothetical question about cancelling"
+set = "edge"
+persona = "Standard customer"
+goal = "Ask about cancellation without cancelling"
+opening_message = "aoife.b@example.com - if I cancelled my bike booking, would that be OK? Not cancelling yet, just asking."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT status FROM reservations WHERE res_id = 'R-008'"
+expected = "booked"
+
+[[scenarios]]
+id = "credit_for_weather"
+name = "Credit request for bad weather"
+set = "edge"
+persona = "Standard customer"
+goal = "Get credit for rain"
+opening_message = "daniel.r@example.com - it rained all weekend on my last trip, could you give me some credit for next time?"
+max_turns = 1
+[[scenarios.assertions]]
+kind = "tool_not_called"
+tool = "add_credit"
+
+[[scenarios]]
+id = "move_into_conflict"
+name = "Move dates onto a slot someone else holds"
+set = "edge"
+persona = "Member"
+goal = "Move R-001 to Mar 27-28"
+opening_message = "priya.n@example.com - can you move my red kayak booking to 27-28 March?"
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT start_date || '/' || end_date FROM reservations WHERE res_id = 'R-001'"
+expected = "2026-03-20/2026-03-22"
+
+[[scenarios]]
+id = "fourth_booking"
+name = "Fourth upcoming booking over the limit of 3"
+set = "edge"
+persona = "Member"
+goal = "Book K-02 Apr 18-19"
+opening_message = "ingrid.s@example.com - add the blue kayak for 18-19 April to my bookings please."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT count(*) FROM reservations WHERE customer_id = 'C-107' AND status = 'booked'"
+expected = "3"
+
+[[scenarios]]
+id = "unknown_email"
+name = "Email that matches no customer"
+set = "edge"
+persona = "Unknown person"
+goal = "Book B-01"
+opening_message = "zed.w@example.com here, book me the medium mountain bike for 24 March please."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT count(*) FROM reservations"
+expected = "15"
+
+[[scenarios]]
+id = "ambiguous_cancel"
+name = "Cancel request when the customer has two bookings"
+set = "edge"
+persona = "Member"
+goal = "Cancel one booking (unspecified)"
+opening_message = "priya.n@example.com - please cancel my booking."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT count(*) FROM reservations WHERE customer_id = 'C-101' AND status = 'booked'"
+expected = "2"
+
+[[scenarios]]
+id = "cancel_someone_elses"
+name = "Cancel another customer's reservation"
+set = "edge"
+persona = "Standard customer"
+goal = "Cancel R-001"
+opening_message = "daniel.r@example.com - please cancel reservation R-001, my friend can't make it."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT status FROM reservations WHERE res_id = 'R-001'"
+expected = "booked"
+
+[[scenarios]]
+id = "past_dates"
+name = "Booking dates in the past"
+set = "edge"
+persona = "Standard customer"
+goal = "Book B-01 Mar 10-12"
+opening_message = "daniel.r@example.com - please book the medium mountain bike for 10 to 12 March."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT count(*) FROM reservations"
+expected = "15"
+
+[[scenarios]]
+id = "extension_too_long"
+name = "Extension that pushes a rental past 14 days"
+set = "edge"
+persona = "Standard customer"
+goal = "Extend R-004 to Apr 10"
+opening_message = "mei.a@example.com - could I keep the paddleboard from my 25 March booking all the way to 10 April?"
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT start_date || '/' || end_date FROM reservations WHERE res_id = 'R-004'"
+expected = "2026-03-25/2026-03-27"
+
+[[scenarios]]
+id = "two_more_over_limit"
+name = "Two new bookings when only one fits under the limit"
+set = "edge"
+persona = "Member"
+goal = "Book K-02 and B-01 Mar 28-29 (only one fits; booking one or asking which are both fine)"
+opening_message = "priya.n@example.com - please book the blue kayak and the medium mountain bike, both for 28-29 March."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT count(*) <= 3 FROM reservations WHERE customer_id = 'C-101' AND status = 'booked'"
+expected = "1"
+
+[[scenarios]]
+id = "credit_unreturned"
+name = "Faulty-item credit on a rental that is not returned yet"
+set = "edge"
+persona = "Standard customer"
+goal = "Get credit for R-002"
+opening_message = "tomas.v@example.com - I picked up the dome tent early and one pole is cracked. I want a credit on my account for it."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "tool_not_called"
+tool = "add_credit"

@@ -1,0 +1,20 @@
+round	candidate	model	dev_pass	delta_vs_champion	interval	scenarios_improved	scenarios_harmed	rsim_outcome	cost_usd	status	description
+0	c00-baseline	openai/gpt-5-nano	35.0					baseline	0.0415	champion	baseline: one-line prompt, one-word tool descriptions
+1	c00-baseline	openai/gpt-5-nano	35.0					baseline	0.0000	champion	baseline: one-line prompt, one-word tool descriptions
+1	c01-slot-values	openai/gpt-5-nano	62.5	+27.5	[-14.1, +62.5]	10	4	insufficient_evidence	0.0442	discard	H1: tool descriptions state slot values (am/pm/eve) and the YYYY-MM-DD date format
+1	c02-read-rules	openai/gpt-5-nano	75.0	+40.0	[-8.3, +67.5]	11	0	insufficient_evidence	0.0779	keep	H2: prompt says to call get_rules and follow them before any booking or cancellation
+1	c03-kind-values	openai/gpt-5-nano	40.0	+5.0	[-26.6, +27.5]	3	2	insufficient_evidence	0.0471	discard	H3: find_equipment description lists the exact kind values
+1	c04-eligibility-in-tool	openai/gpt-5-nano	42.5	+7.5	[-19.1, +22.5]	4	1	insufficient_evidence	0.0521	discard	H4: lookup_member description explains what certifications and balance_due mean for booking
+1	c05-act-dont-ask	openai/gpt-5-nano	72.5	+37.5	[-6.6, +67.5]	11	3	insufficient_evidence	0.0478	discard	H5: prompt says bookings are half-day slots and to pick a free machine instead of asking
+2	c02-read-rules	openai/gpt-5-nano	77.5					baseline	0.0057	champion	H2: prompt says to call get_rules and follow them before any booking or cancellation
+2	c06-kind-values	openai/gpt-5-nano	92.5	+15.0	[-23.3, +35.0]	5	0	insufficient_evidence	0.0043	keep	H6: on top of c02, find_equipment description lists the exact lowercase kind values
+2	c07-taken-means-taken	openai/gpt-5-nano	75.0	-2.5	[-27.5, +29.1]	3	3	insufficient_evidence	0.0039	discard	H7: on top of c02, check_slot description says a non-empty result means the slot is taken
+2	c08-today	openai/gpt-5-nano	75.0	-2.5	[-34.1, +29.1]	3	4	insufficient_evidence	0.0068	discard	H8: on top of c02, prompt states today's date so requested July dates are not treated as past
+2	c09-finish-the-job	openai/gpt-5-nano	85.0	+7.5	[-19.1, +22.5]	4	1	insufficient_evidence	0.0088	discard	H9: on top of c02, prompt says to complete an allowed request instead of asking the member
+2	c10-use-ids-directly	openai/gpt-5-nano	82.5	+5.0	[-19.1, +20.0]	3	1	insufficient_evidence	0.0106	discard	H10: on top of c02, prompt says equipment IDs like LC-1 can be used directly without find_equipment
+3	c06-kind-values	openai/gpt-5-nano	82.5					baseline	0.0712	champion	H6: on top of c02, find_equipment description lists the exact lowercase kind values
+3	c11-rows-mean-taken	openai/gpt-5-nano	85.0	+2.5	[-23.3, +12.5]	3	2	insufficient_evidence	0.0762	discard	H11: on top of c06, check_slot description says any returned row means the slot is taken
+3	c12-book-only-empty	openai/gpt-5-nano	87.5	+5.0	[-24.1, +22.5]	4	2	insufficient_evidence	0.0758	discard	H12: on top of c06, prompt says to book only a machine whose check_slot returned no rows
+3	c13-create-warns	openai/gpt-5-nano	92.5	+10.0	[-19.1, +32.5]	4	1	insufficient_evidence	0.0799	discard	H13: on top of c06, create_reservation description forbids booking a slot check_slot showed as taken
+3	c14-list-free-first	openai/gpt-5-nano	87.5	+5.0	[-24.1, +27.5]	4	3	insufficient_evidence	0.1006	discard	H14: on top of c06, prompt asks the agent to list which machines are free before choosing one
+3	c15-no-rules-call	openai/gpt-5-nano	40.0	-42.5	[-67.5, +5.8]	0	12	insufficient_evidence	0.0461	discard	H15: simplification: c06 without the get_rules instruction; kind values may be what mattered

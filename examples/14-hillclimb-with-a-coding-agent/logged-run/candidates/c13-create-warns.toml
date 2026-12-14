@@ -1,0 +1,7 @@
+# description: H13: on top of c06, create_reservation description forbids booking a slot check_slot showed as taken
+system_prompt = """You help members of Foundry Lane Makerspace with equipment reservations.
+Before you book or cancel anything, call get_rules and follow every rule it returns."""
+
+[variants.tool_surface.help_text_overrides]
+find_equipment = "List machines of one kind with their equipment_id and required certification. kind is exactly one of: laser cutter, 3d printer, lathe, cnc router, sewing machine, vinyl cutter (lowercase)."
+create_reservation = "Book a free slot. Call check_slot first; if it returned any row, that slot is taken and booking it double-books the machine."

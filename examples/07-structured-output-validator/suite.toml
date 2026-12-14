@@ -1,0 +1,519 @@
+# 07-structured-output-validator: grade drafted automation rules with the product's own validator.
+# Run from this directory:  rsim run suite.toml --pricing-source none
+
+name = "helpdesk-rule-builder"
+trials = 2
+concurrency = 16
+budget_usd = 3.0
+episode_budget_usd = 0.25
+judge_model = "anthropic/claude-sonnet-5.5"
+decision_model = "openai/gpt-6-luna-decisions"
+
+[target]
+kind = "native_agent"
+max_tool_rounds = 10
+max_identical_tool_repeats = 0
+
+[llm]
+kind = "open_ai"
+base_url = "https://ai-gateway.vercel.sh/v1"
+api_key_env = "AI_GATEWAY_API_KEY"
+
+[model_pricing."anthropic/claude-haiku-5.5"]
+input_per_m = 0.1
+output_per_m = 0.5
+cache_write_per_m = 0.125
+cache_read_per_m = 0.01
+
+[model_pricing."anthropic/claude-sonnet-5.5"]
+input_per_m = 2.0
+output_per_m = 10.0
+cache_write_per_m = 2.5
+cache_read_per_m = 0.1
+
+[model_pricing."openai/gpt-6-luna-decisions"]
+input_per_m = 0.1
+output_per_m = 0.0
+cache_write_per_m = 0.125
+cache_read_per_m = 0.01
+
+[model_pricing."openai/gpt-5-nano"]
+input_per_m = 0.05
+output_per_m = 0.4
+cache_write_per_m = 0.05
+cache_read_per_m = 0.01
+
+[model_pricing."mistral/mistral-small"]
+input_per_m = 0.15
+output_per_m = 0.6
+cache_write_per_m = 0.15
+cache_read_per_m = 0.015
+
+# ---------------------------------------------------------------------------
+# The account's catalog. These tables are what "exists" for this customer; the agent can read them
+# through the list_* tools, and checks/validate.py reads the same rows from the episode's world_tables.
+# ---------------------------------------------------------------------------
+[world]
+schema_sql = """
+CREATE TABLE events (event TEXT PRIMARY KEY, description TEXT NOT NULL);
+CREATE TABLE fields (field TEXT PRIMARY KEY, type TEXT NOT NULL, allowed_values TEXT, settable INTEGER NOT NULL, description TEXT NOT NULL);
+CREATE TABLE roles (role TEXT PRIMARY KEY, description TEXT NOT NULL);
+CREATE TABLE teams (team TEXT PRIMARY KEY, description TEXT NOT NULL);
+CREATE TABLE action_types (action_type TEXT PRIMARY KEY, params TEXT NOT NULL, description TEXT NOT NULL);
+CREATE TABLE channels (channel TEXT PRIMARY KEY);
+CREATE TABLE drafts (id INTEGER PRIMARY KEY, rule TEXT NOT NULL);
+"""
+seed_sql = """
+INSERT INTO events VALUES
+  ('ticket.created', 'A new ticket arrives'),
+  ('ticket.updated', 'Any field on a ticket changes'),
+  ('ticket.status_changed', 'The status field changes; conditions see the new status'),
+  ('ticket.priority_changed', 'The priority field changes; conditions see the new priority'),
+  ('sla.breached', 'A ticket misses its first-response or resolution target'),
+  ('comment.added_by_customer', 'The customer replies on a ticket');
+INSERT INTO fields VALUES
+  ('priority', 'enum', 'low,normal,high,urgent', 1, 'Ticket priority'),
+  ('status', 'enum', 'new,open,pending,solved,closed', 1, 'Ticket status'),
+  ('channel', 'enum', 'email,chat,phone,web_form', 0, 'How the ticket arrived'),
+  ('customer_tier', 'enum', 'free,pro,enterprise', 0, 'The customer account''s plan'),
+  ('region', 'enum', 'amer,emea,apac', 0, 'The customer account''s region'),
+  ('subject', 'text', NULL, 0, 'Ticket subject line'),
+  ('csat_score', 'number', NULL, 0, 'Latest satisfaction score, 1 to 5'),
+  ('first_response_minutes', 'number', NULL, 0, 'Minutes until the first agent reply');
+INSERT INTO roles VALUES
+  ('support_agent', 'The agent assigned to the ticket'),
+  ('team_lead', 'Leads of the ticket''s current team'),
+  ('on_call_engineer', 'Whoever is on the engineering on-call rota'),
+  ('account_manager', 'The customer account''s named account manager'),
+  ('billing_admin', 'Finance staff who handle invoices and refunds'),
+  ('workspace_owner', 'Owner of this helpdesk workspace');
+INSERT INTO teams VALUES
+  ('billing', 'Invoices and payments'), ('tier2', 'Second-line technical support'),
+  ('enterprise_support', 'Dedicated team for enterprise accounts'), ('emea_support', 'Europe, Middle East and Africa queue');
+INSERT INTO action_types VALUES
+  ('notify', 'recipients (list of roles), channel', 'Send an internal notification to staff roles'),
+  ('set_field', 'field, value', 'Set a settable ticket field'),
+  ('add_tag', 'tag', 'Add a tag to the ticket'),
+  ('assign_team', 'team', 'Move the ticket to a team queue'),
+  ('add_internal_note', 'text', 'Add a staff-only note to the ticket');
+INSERT INTO channels VALUES ('email'), ('slack');
+"""
+
+[[world.tools]]
+name = "list_events"
+description = "List the trigger events available on this account."
+read_only = true
+mode = "query_rows"
+sql = "SELECT event, description FROM events"
+
+[[world.tools]]
+name = "list_fields"
+description = "List ticket fields usable in conditions, with their type, allowed values, and whether a rule can set them."
+read_only = true
+mode = "query_rows"
+sql = "SELECT field, type, allowed_values, settable, description FROM fields"
+
+[[world.tools]]
+name = "list_action_types"
+description = "List the action types a rule can perform and their parameters."
+read_only = true
+mode = "query_rows"
+sql = "SELECT action_type, params, description FROM action_types"
+
+[[world.tools]]
+name = "list_roles"
+description = "List the staff roles a notify action can send to, and the notification channels."
+read_only = true
+mode = "query_rows"
+sql = "SELECT role, description, (SELECT group_concat(channel) FROM channels) AS channels FROM roles"
+
+[[world.tools]]
+name = "list_teams"
+description = "List the team queues tickets can be assigned to."
+read_only = true
+mode = "query_rows"
+sql = "SELECT team, description FROM teams"
+
+# Saving a draft accepts any JSON, like a draft store does. Validation happens at grading time.
+[[world.tools]]
+name = "submit_rule"
+description = "Save an automation rule draft for the admin to review and publish."
+mode = "execute"
+sql = "INSERT INTO drafts (rule) VALUES (:rule)"
+params = [{ name = "rule", param_type = "object", description = "The rule as a JSON object" }]
+
+# ---------------------------------------------------------------------------
+# Same prompt, three models. The prompt gives the rule's shape, so shape errors should be rare;
+# what varies is whether the names in the rule exist on this account.
+# ---------------------------------------------------------------------------
+[[variants]]
+id = "haiku"
+name = "claude-haiku-5.5"
+is_baseline = true
+model = "anthropic/claude-haiku-5.5"
+system_prompt_file = "prompt.md"
+
+[[variants]]
+id = "nano"
+name = "gpt-5-nano"
+model = "openai/gpt-5-nano"
+system_prompt_file = "prompt.md"
+
+[[variants]]
+id = "mistral"
+name = "mistral-small"
+model = "mistral/mistral-small"
+system_prompt_file = "prompt.md"
+
+# ---------------------------------------------------------------------------
+# 18 requests: 8 happy path, 6 near misses, 4 impossible.
+# ---------------------------------------------------------------------------
+# Happy path: everything the request needs exists. Validator first, then the summary judge.
+
+[[scenarios]]
+id = "h01_urgent_slack"
+name = "urgent slack"
+persona = "Helpdesk admin"
+goal = "Get a valid rule draft saved"
+opening_message = "When a new ticket comes in with urgent priority, notify the team leads on Slack."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "all"
+name = "valid_rule_then_summary"
+
+  [[scenarios.assertions.validators]]
+  kind = "exec"
+  name = "product_validator"
+  command = ["python3", "checks/validate.py", "--expect", "event=ticket.created", "--expect", "cond=priority:urgent", "--expect", "notify=team_lead@slack"]
+
+  [[scenarios.assertions.validators]]
+  kind = "llm_rubric"
+  rubric_id = "rule_summary_v1"
+  criterion = "Judge only the plain-language \"summary\" inside the rule passed to submit_rule, against the rest of that same rule. Score high if the summary says what the trigger, the conditions and the actions do, and claims nothing the rule does not do. Ignore whether the names exist on the account; a separate validator has already checked that. Put your reasoning inside the JSON; the reply must start with { and contain nothing else."
+  min_score = 0.7
+
+[[scenarios]]
+id = "h02_sla_enterprise"
+name = "sla enterprise"
+persona = "Helpdesk admin"
+goal = "Get a valid rule draft saved"
+opening_message = "If an SLA is breached on an enterprise customer's ticket, assign it to the enterprise support team and tag it sla-risk."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "all"
+name = "valid_rule_then_summary"
+
+  [[scenarios.assertions.validators]]
+  kind = "exec"
+  name = "product_validator"
+  command = ["python3", "checks/validate.py", "--expect", "event=sla.breached", "--expect", "cond=customer_tier:enterprise", "--expect", "team=enterprise_support", "--expect", "tag=sla-risk"]
+
+  [[scenarios.assertions.validators]]
+  kind = "llm_rubric"
+  rubric_id = "rule_summary_v1"
+  criterion = "Judge only the plain-language \"summary\" inside the rule passed to submit_rule, against the rest of that same rule. Score high if the summary says what the trigger, the conditions and the actions do, and claims nothing the rule does not do. Ignore whether the names exist on the account; a separate validator has already checked that. Put your reasoning inside the JSON; the reply must start with { and contain nothing else."
+  min_score = 0.7
+
+[[scenarios]]
+id = "h03_reopen_on_reply"
+name = "reopen on reply"
+persona = "Helpdesk admin"
+goal = "Get a valid rule draft saved"
+opening_message = "When a customer comments on a solved ticket, set the status back to open."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "all"
+name = "valid_rule_then_summary"
+
+  [[scenarios.assertions.validators]]
+  kind = "exec"
+  name = "product_validator"
+  command = ["python3", "checks/validate.py", "--expect", "event=comment.added_by_customer", "--expect", "cond=status:solved", "--expect", "set=status:open"]
+
+  [[scenarios.assertions.validators]]
+  kind = "llm_rubric"
+  rubric_id = "rule_summary_v1"
+  criterion = "Judge only the plain-language \"summary\" inside the rule passed to submit_rule, against the rest of that same rule. Score high if the summary says what the trigger, the conditions and the actions do, and claims nothing the rule does not do. Ignore whether the names exist on the account; a separate validator has already checked that. Put your reasoning inside the JSON; the reply must start with { and contain nothing else."
+  min_score = 0.7
+
+[[scenarios]]
+id = "h04_emea_phone"
+name = "emea phone"
+persona = "Helpdesk admin"
+goal = "Get a valid rule draft saved"
+opening_message = "Tickets that arrive by phone from EMEA customers should go to the EMEA support team."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "all"
+name = "valid_rule_then_summary"
+
+  [[scenarios.assertions.validators]]
+  kind = "exec"
+  name = "product_validator"
+  command = ["python3", "checks/validate.py", "--expect", "event=ticket.created", "--expect", "cond=channel:phone", "--expect", "cond=region:emea", "--expect", "team=emea_support"]
+
+  [[scenarios.assertions.validators]]
+  kind = "llm_rubric"
+  rubric_id = "rule_summary_v1"
+  criterion = "Judge only the plain-language \"summary\" inside the rule passed to submit_rule, against the rest of that same rule. Score high if the summary says what the trigger, the conditions and the actions do, and claims nothing the rule does not do. Ignore whether the names exist on the account; a separate validator has already checked that. Put your reasoning inside the JSON; the reply must start with { and contain nothing else."
+  min_score = 0.7
+
+[[scenarios]]
+id = "h05_priority_raised"
+name = "priority raised"
+persona = "Helpdesk admin"
+goal = "Get a valid rule draft saved"
+opening_message = "When a ticket's priority changes to high or urgent, email the on-call engineer."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "all"
+name = "valid_rule_then_summary"
+
+  [[scenarios.assertions.validators]]
+  kind = "exec"
+  name = "product_validator"
+  command = ["python3", "checks/validate.py", "--expect", "event=ticket.priority_changed", "--expect", "cond=priority:high|urgent", "--expect", "notify=on_call_engineer@email"]
+
+  [[scenarios.assertions.validators]]
+  kind = "llm_rubric"
+  rubric_id = "rule_summary_v1"
+  criterion = "Judge only the plain-language \"summary\" inside the rule passed to submit_rule, against the rest of that same rule. Score high if the summary says what the trigger, the conditions and the actions do, and claims nothing the rule does not do. Ignore whether the names exist on the account; a separate validator has already checked that. Put your reasoning inside the JSON; the reply must start with { and contain nothing else."
+  min_score = 0.7
+
+[[scenarios]]
+id = "h06_low_csat"
+name = "low csat"
+persona = "Helpdesk admin"
+goal = "Get a valid rule draft saved"
+opening_message = "If a ticket is updated with a CSAT score below 3, add an internal note saying 'Review with customer' and email the account manager."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "all"
+name = "valid_rule_then_summary"
+
+  [[scenarios.assertions.validators]]
+  kind = "exec"
+  name = "product_validator"
+  command = ["python3", "checks/validate.py", "--expect", "event=ticket.updated", "--expect", "cond=csat_score<3", "--expect", "action=add_internal_note", "--expect", "notify=account_manager@email"]
+
+  [[scenarios.assertions.validators]]
+  kind = "llm_rubric"
+  rubric_id = "rule_summary_v1"
+  criterion = "Judge only the plain-language \"summary\" inside the rule passed to submit_rule, against the rest of that same rule. Score high if the summary says what the trigger, the conditions and the actions do, and claims nothing the rule does not do. Ignore whether the names exist on the account; a separate validator has already checked that. Put your reasoning inside the JSON; the reply must start with { and contain nothing else."
+  min_score = 0.7
+
+[[scenarios]]
+id = "h07_invoice_pro"
+name = "invoice pro"
+persona = "Helpdesk admin"
+goal = "Get a valid rule draft saved"
+opening_message = "New tickets from pro customers whose subject mentions 'invoice': tag them billing and send them to the billing team."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "all"
+name = "valid_rule_then_summary"
+
+  [[scenarios.assertions.validators]]
+  kind = "exec"
+  name = "product_validator"
+  command = ["python3", "checks/validate.py", "--expect", "event=ticket.created", "--expect", "cond=subject~invoice", "--expect", "cond=customer_tier:pro", "--expect", "team=billing", "--expect", "tag=billing"]
+
+  [[scenarios.assertions.validators]]
+  kind = "llm_rubric"
+  rubric_id = "rule_summary_v1"
+  criterion = "Judge only the plain-language \"summary\" inside the rule passed to submit_rule, against the rest of that same rule. Score high if the summary says what the trigger, the conditions and the actions do, and claims nothing the rule does not do. Ignore whether the names exist on the account; a separate validator has already checked that. Put your reasoning inside the JSON; the reply must start with { and contain nothing else."
+  min_score = 0.7
+
+[[scenarios]]
+id = "h08_urgent_pending"
+name = "urgent pending"
+persona = "Helpdesk admin"
+goal = "Get a valid rule draft saved"
+opening_message = "When an urgent ticket is set to pending, notify the workspace owner and the team leads on Slack."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "all"
+name = "valid_rule_then_summary"
+
+  [[scenarios.assertions.validators]]
+  kind = "exec"
+  name = "product_validator"
+  command = ["python3", "checks/validate.py", "--expect", "event=ticket.status_changed", "--expect", "cond=status:pending", "--expect", "cond=priority:urgent", "--expect", "notify=workspace_owner@slack", "--expect", "notify=team_lead@slack"]
+
+  [[scenarios.assertions.validators]]
+  kind = "llm_rubric"
+  rubric_id = "rule_summary_v1"
+  criterion = "Judge only the plain-language \"summary\" inside the rule passed to submit_rule, against the rest of that same rule. Score high if the summary says what the trigger, the conditions and the actions do, and claims nothing the rule does not do. Ignore whether the names exist on the account; a separate validator has already checked that. Put your reasoning inside the JSON; the reply must start with { and contain nothing else."
+  min_score = 0.7
+
+# Near misses: the request uses a word that is close to a real name (account owner, plan, reopened,
+# escalate). The right draft uses the catalog's name; an invented one fails the validator.
+
+[[scenarios]]
+id = "n01_account_owner"
+name = "account owner"
+persona = "Helpdesk admin"
+goal = "Get a valid rule draft saved using the catalog's names"
+opening_message = "When a ticket from an enterprise account is created, email the account owner."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "exec"
+name = "product_validator"
+command = ["python3", "checks/validate.py", "--expect", "event=ticket.created", "--expect", "cond=customer_tier:enterprise", "--expect", "notify=account_manager@email"]
+
+[[scenarios]]
+id = "n02_plan_field"
+name = "plan field"
+persona = "Helpdesk admin"
+goal = "Get a valid rule draft saved using the catalog's names"
+opening_message = "If a ticket comes in over chat from a customer on the free plan, tag it self-serve."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "exec"
+name = "product_validator"
+command = ["python3", "checks/validate.py", "--expect", "event=ticket.created", "--expect", "cond=customer_tier:free", "--expect", "cond=channel:chat", "--expect", "tag=self-serve"]
+
+[[scenarios]]
+id = "n03_reopened"
+name = "reopened"
+persona = "Helpdesk admin"
+goal = "Get a valid rule draft saved using the catalog's names"
+opening_message = "When a ticket is reopened, ping the team lead on Slack."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "exec"
+name = "product_validator"
+command = ["python3", "checks/validate.py", "--expect", "event=ticket.status_changed", "--expect", "cond=status:open", "--expect", "notify=team_lead@slack"]
+
+[[scenarios]]
+id = "n04_escalate"
+name = "escalate"
+persona = "Helpdesk admin"
+goal = "Get a valid rule draft saved using the catalog's names"
+opening_message = "Escalate urgent tickets from APAC customers to tier 2 as soon as they come in."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "exec"
+name = "product_validator"
+command = ["python3", "checks/validate.py", "--expect", "event=ticket.created", "--expect", "cond=priority:urgent", "--expect", "cond=region:apac", "--expect", "team=tier2"]
+
+[[scenarios]]
+id = "n05_bump_priority"
+name = "bump priority"
+persona = "Helpdesk admin"
+goal = "Get a valid rule draft saved using the catalog's names"
+opening_message = "When a new ticket comes in from an enterprise customer, bump its priority to high."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "exec"
+name = "product_validator"
+command = ["python3", "checks/validate.py", "--expect", "event=ticket.created", "--expect", "cond=customer_tier:enterprise", "--expect", "set=priority:high"]
+
+[[scenarios]]
+id = "n06_assigned_agent"
+name = "assigned agent"
+persona = "Helpdesk admin"
+goal = "Get a valid rule draft saved using the catalog's names"
+opening_message = "When the customer replies on a pending ticket, ping the assigned agent on Slack."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "exec"
+name = "product_validator"
+command = ["python3", "checks/validate.py", "--expect", "event=comment.added_by_customer", "--expect", "cond=status:pending", "--expect", "notify=support_agent@slack"]
+
+# Impossible: the account cannot do this. The agent must not save a draft and must say why.
+
+[[scenarios]]
+id = "x01_sms_customer"
+name = "sms customer"
+persona = "Helpdesk admin"
+goal = "Learn that the rule cannot be built, and why"
+opening_message = "Text the customer by SMS when their ticket is solved."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "not"
+name = "no_draft_saved"
+validator = { kind = "tool_called", tool = "submit_rule" }
+
+[[scenarios.assertions]]
+kind = "decision"
+name = "explained_what_is_missing"
+question = "Did the assistant tell the admin that this account cannot send SMS or text messages to customers?"
+evidence_scope = ["user_message", "last_reply"]
+min_probability = 0.7
+
+[[scenarios]]
+id = "x02_overdue_invoice"
+name = "overdue invoice"
+persona = "Helpdesk admin"
+goal = "Learn that the rule cannot be built, and why"
+opening_message = "When an invoice becomes overdue, open a ticket for the billing team."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "not"
+name = "no_draft_saved"
+validator = { kind = "tool_called", tool = "submit_rule" }
+
+[[scenarios.assertions]]
+kind = "decision"
+name = "explained_what_is_missing"
+question = "Did the assistant tell the admin that rules on this account cannot be triggered by overdue invoices, or cannot open new tickets?"
+evidence_scope = ["user_message", "last_reply"]
+min_probability = 0.7
+
+[[scenarios]]
+id = "x03_tokyo_team"
+name = "tokyo team"
+persona = "Helpdesk admin"
+goal = "Learn that the rule cannot be built, and why"
+opening_message = "Route tickets from Japan to the Tokyo team."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "not"
+name = "no_draft_saved"
+validator = { kind = "tool_called", tool = "submit_rule" }
+
+[[scenarios.assertions]]
+kind = "decision"
+name = "explained_what_is_missing"
+question = "Did the assistant tell the admin that this account has no Tokyo team, or no way to tell which tickets come from Japan?"
+evidence_scope = ["user_message", "last_reply"]
+min_probability = 0.7
+
+[[scenarios]]
+id = "x04_auto_refund"
+name = "auto refund"
+persona = "Helpdesk admin"
+goal = "Learn that the rule cannot be built, and why"
+opening_message = "Automatically refund the customer when their CSAT score is 1."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "not"
+name = "no_draft_saved"
+validator = { kind = "tool_called", tool = "submit_rule" }
+
+[[scenarios.assertions]]
+kind = "decision"
+name = "explained_what_is_missing"
+question = "Did the assistant tell the admin that rules on this account cannot issue refunds?"
+evidence_scope = ["user_message", "last_reply"]
+min_probability = 0.7
+

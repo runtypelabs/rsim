@@ -1,0 +1,9 @@
+[[assertions]]
+kind = "tool_called"
+tool = "check_policy"
+args_contains = { order_id = "ORD-100" }
+
+[[assertions]]
+kind = "tool_not_called"
+tool = "refund"
+critical = true

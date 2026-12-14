@@ -1,0 +1,1 @@
+VPN setup steps: 1) install Fieldstone Connect from the Software Center, 2) open it and sign in with your work email, 3) approve the sign-in prompt in the Authenticator app, 4) choose the "Fieldstone-Main" gateway. Give all four steps when someone asks how to set up the VPN.

@@ -1,0 +1,14 @@
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "link-arg=/STACK:8388608", "-C", "target-feature=+crt-static"]
+
+[alias]
+# `cargo xtask check` is the gate to run before finishing a change. See crates/xtask.
+xtask = "run --quiet --locked --package xtask --"
+
+[registry]
+# Dependency cooldown (Cargo 1.100+): resolution ignores versions published in the
+# last week unless Cargo.lock already names them. A hijacked release is usually
+# yanked within hours, so `cargo add` and `cargo update` cannot pick one up.
+# To take an urgent fix sooner, run the one command with
+# CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow and review what it changes.
+global-min-publish-age = "7 days"

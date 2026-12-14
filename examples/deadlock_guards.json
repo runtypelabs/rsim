@@ -1,0 +1,24 @@
+[
+  {
+    "id": "cycle_a",
+    "name": "lookup requires refund",
+    "tool": "lookup_order",
+    "mode": "enforced",
+    "rule": { "kind": "require_prior_call", "priorTool": "issue_refund" },
+    "onViolation": {
+      "action": "block",
+      "errorDesign": { "code": "CYCLE_A", "message": "cycle a" }
+    }
+  },
+  {
+    "id": "cycle_b",
+    "name": "refund requires lookup",
+    "tool": "issue_refund",
+    "mode": "enforced",
+    "rule": { "kind": "require_prior_call", "priorTool": "lookup_order" },
+    "onViolation": {
+      "action": "block",
+      "errorDesign": { "code": "CYCLE_B", "message": "cycle b" }
+    }
+  }
+]

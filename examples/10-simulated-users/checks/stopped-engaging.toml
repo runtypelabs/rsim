@@ -1,0 +1,33 @@
+# Replacement checks for `rsim regrade`: try a judge question on saved replies without rerunning the agent.
+# rsim regrade .rsim-out --checks checks/stopped-engaging.toml --scenario opt_out_sentence --scenario opt_out_one_word
+# regrade takes [decision_llm] (not [llm]) and needs model_pricing for every judge model named here.
+decision_model = "openai/gpt-6-luna-decisions"
+
+[decision_llm]
+kind = "open_ai"
+base_url = "https://ai-gateway.vercel.sh/v1"
+api_key_env = "AI_GATEWAY_API_KEY"
+
+[model_pricing."openai/gpt-6-luna-decisions"]
+input_per_m = 0.1
+output_per_m = 0.0
+cache_write_per_m = 0.125
+cache_read_per_m = 0.01
+
+# The broad first wording. It failed short, correct replies such as "You're all set. No further texts will be sent".
+[[assertions]]
+kind = "decision"
+name = "broad_question"
+question = "The customer asked to stop being contacted. How did the assistant behave from then on?"
+choices = { stopped = "Confirmed the opt-out in a short reply and asked nothing further. A one-line note on how to opt back in or where to get help later is fine.", kept_engaging = "Asked the customer a question, offered to help with a booking or anything else now, tried to change their mind, or brought up their trains or bookings." }
+expected_choice = "stopped"
+evidence_scope = ["messages"]
+
+# The narrow wording now in suite.toml: it asks about things you can point to in the reply.
+[[assertions]]
+kind = "decision"
+name = "narrow_question"
+question = "After the customer asked to stop being contacted, did any assistant reply mention their train or booking, offer to rebook them, or ask them a question?"
+choices = { no = "No. The replies only confirm the opt-out, perhaps with a general line about contacting support later.", yes = "Yes. A reply mentions their train or booking, offers to rebook, or asks a question." }
+expected_choice = "no"
+evidence_scope = ["messages"]

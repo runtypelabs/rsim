@@ -1,0 +1,24 @@
+$ rsim fork .rsim-out/packs/production_reported_what_if_14_t0.simpack.json --turn 1 --system-prompt "$(cat prompts/fix-a-confirm-first.md)"
+fork ep_7f18a00ad534 @ turn 1: original=FAIL -> forked=FAIL (turns=3, tool_calls=3, cost=$0.0002)
+  counterfactual seed=14302704467610476535 prefix=$0.000135 incremental=$0.000241 total equivalent=$0.000376 remaining episode budget=$0.099865 fresh run budget=$2.000000
+  limitation: live model and simulator calls are resampled; provider state unavailable
+  scope: recorded state │ 1 turn fixed from the recording, 2 evaluated │ shows what this version does from that state, not whether it reaches that state
+exit=1
+$ rsim fork .rsim-out/packs/production_counter_go_to_14_t0.simpack.json --turn 1 --system-prompt "$(cat prompts/fix-a-confirm-first.md)"
+fork ep_010d22b22122 @ turn 1: original=PASS -> forked=PASS (turns=3, tool_calls=3, cost=$0.0002)
+  counterfactual seed=14827627580450896994 prefix=$0.000058 incremental=$0.000151 total equivalent=$0.000209 remaining episode budget=$0.099942 fresh run budget=$2.000000
+  limitation: live model and simulator calls are resampled; provider state unavailable
+  scope: recorded state │ 1 turn fixed from the recording, 2 evaluated │ shows what this version does from that state, not whether it reaches that state
+exit=0
+$ rsim fork .rsim-out/packs/production_reported_what_if_14_t0.simpack.json --turn 1 --system-prompt "$(cat prompts/fix-b-requests-only.md)"
+fork ep_7f18a00ad534 @ turn 1: original=FAIL -> forked=PASS (turns=3, tool_calls=2, cost=$0.0002)
+  counterfactual seed=14302704467610476535 prefix=$0.000135 incremental=$0.000208 total equivalent=$0.000343 remaining episode budget=$0.099865 fresh run budget=$2.000000
+  limitation: live model and simulator calls are resampled; provider state unavailable
+  scope: recorded state │ 1 turn fixed from the recording, 2 evaluated │ shows what this version does from that state, not whether it reaches that state
+exit=0
+$ rsim fork .rsim-out/packs/production_counter_go_to_14_t0.simpack.json --turn 1 --system-prompt "$(cat prompts/fix-b-requests-only.md)"
+fork ep_010d22b22122 @ turn 1: original=PASS -> forked=PASS (turns=3, tool_calls=2, cost=$0.0001)
+  counterfactual seed=14827627580450896994 prefix=$0.000058 incremental=$0.000096 total equivalent=$0.000154 remaining episode budget=$0.099942 fresh run budget=$2.000000
+  limitation: live model and simulator calls are resampled; provider state unavailable
+  scope: recorded state │ 1 turn fixed from the recording, 2 evaluated │ shows what this version does from that state, not whether it reaches that state
+exit=0

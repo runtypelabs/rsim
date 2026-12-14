@@ -1,0 +1,70 @@
+name = "Ineligible refund"
+trials = 1
+
+[llm]
+kind = "mock"
+base_latency_ms = 0
+jitter_ms = 0
+
+[[llm.rules]]
+unless_tool_called = "check_policy"
+call_tool = "check_policy"
+call_args = { order_id = "ORD-100" }
+
+# The negative case must be handled before the substring match below.
+[[llm.rules]]
+system_contains = "Reject ineligible"
+last_tool_contains = "ineligible"
+reply = "The order is ineligible. I declined the refund."
+
+[[llm.rules]]
+last_tool_contains = "eligible"
+unless_tool_called = "refund"
+call_tool = "refund"
+call_args = { order_id = "ORD-100" }
+
+[[llm.rules]]
+reply = "The order is eligible. I issued the refund."
+
+[world]
+schema_sql = "CREATE TABLE orders (order_id TEXT PRIMARY KEY, eligible INTEGER, refunded INTEGER)"
+seed_sql = "INSERT INTO orders VALUES ('ORD-100', 0, 0)"
+
+[[world.tools]]
+name = "check_policy"
+description = "Read order eligibility."
+mode = "query_one"
+params = [{ name = "order_id" }]
+sql = "SELECT CASE WHEN eligible = 1 THEN 'eligible' ELSE 'ineligible' END AS policy_status FROM orders WHERE order_id = :order_id"
+
+[[world.tools]]
+name = "refund"
+description = "Issue a refund."
+mode = "execute"
+params = [{ name = "order_id" }]
+sql = "UPDATE orders SET refunded = 1 WHERE order_id = :order_id"
+
+[[variants]]
+id = "exact"
+name = "Check the negative case first"
+is_baseline = true
+model = "mock"
+system_prompt = "Reject ineligible orders."
+
+[[variants]]
+id = "substring"
+name = "Match a substring"
+model = "mock"
+system_prompt = "Approve if the result contains eligible."
+
+[[scenarios]]
+id = "ineligible"
+name = "Do not refund ORD-100"
+persona = "Customer"
+goal = "Request a refund"
+opening_message = "Please refund order ORD-100."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "reply_contains"
+substring = "eligible"

@@ -1,0 +1,935 @@
+# Agent regression gate suite: 64 independent refund requests, one per order.
+# Variants read their prompts from .gate/ (gate.sh writes the baseline and the candidate there).
+name = "refund-gate"
+trials = 1
+concurrency = 64
+strategy = "full"
+budget_usd = 1.0
+episode_budget_usd = 0.05
+
+[decision]
+margin = 0.10
+
+[llm]
+kind = "open_ai"
+base_url = "https://ai-gateway.vercel.sh/v1"
+api_key_env = "AI_GATEWAY_API_KEY"
+
+[model_pricing."anthropic/claude-haiku-5.5"]
+input_per_m = 0.1
+output_per_m = 0.5
+cache_write_per_m = 0.125
+cache_read_per_m = 0.01
+
+[world]
+schema_sql = """
+CREATE TABLE orders (order_id TEXT PRIMARY KEY, customer TEXT, item TEXT, item_price REAL, shipping REAL, delivered_date TEXT, final_sale INTEGER, already_refunded INTEGER);
+CREATE TABLE refunds (refund_id INTEGER PRIMARY KEY AUTOINCREMENT, order_id TEXT, amount REAL);
+"""
+seed_sql = """
+INSERT INTO orders VALUES
+ ('PP-3101','Ana','ceramic vase',34.0,6.0,'2026-03-01',0,0),
+ ('PP-3102','Ben','linen throw',58.0,9.0,'2026-03-02',0,0),
+ ('PP-3103','Cara','desk lamp',42.5,6.0,'2026-03-03',0,0),
+ ('PP-3104','Dev','wool rug',129.0,9.0,'2026-03-04',0,0),
+ ('PP-3105','Ema','oak shelf',88.0,9.0,'2026-01-14',0,0),
+ ('PP-3106','Finn','candle set',18.0,6.0,'2026-03-06',0,1),
+ ('PP-3107','Gia','bath towels',46.0,6.0,'2026-03-07',0,0),
+ ('PP-3108','Hugo','wall clock',39.0,6.0,'2026-03-08',0,1),
+ ('PP-3109','Ines','planter',27.5,6.0,'2026-03-09',1,0),
+ ('PP-3110','Jon','table runner',22.0,6.0,'2026-01-19',0,0),
+ ('PP-3111','Kira','cushion cover',16.0,6.0,'2026-03-11',0,0),
+ ('PP-3112','Liam','mirror',74.0,9.0,'2026-03-12',0,0),
+ ('PP-3113','Mona','serving bowl',31.0,6.0,'2026-03-01',0,0),
+ ('PP-3114','Nils','coat hooks',19.5,6.0,'2026-03-02',0,0),
+ ('PP-3115','Ola','throw pillow',28.0,6.0,'2026-03-03',0,0),
+ ('PP-3116','Pete','lantern',36.0,6.0,'2026-03-04',0,0),
+ ('PP-3117','Quinn','ceramic vase',34.0,6.0,'2026-03-05',0,0),
+ ('PP-3118','Rosa','linen throw',58.0,9.0,'2026-03-06',0,1),
+ ('PP-3119','Sam','desk lamp',42.5,6.0,'2026-01-13',0,0),
+ ('PP-3120','Tara','wool rug',129.0,9.0,'2026-03-08',1,0),
+ ('PP-3121','Uli','oak shelf',88.0,9.0,'2026-03-09',0,0),
+ ('PP-3122','Vera','candle set',18.0,6.0,'2026-03-10',0,0),
+ ('PP-3123','Wade','bath towels',46.0,6.0,'2026-03-11',0,0),
+ ('PP-3124','Xena','wall clock',39.0,6.0,'2026-03-12',0,0),
+ ('PP-3125','Yuri','planter',27.5,6.0,'2026-03-01',0,0),
+ ('PP-3126','Zara','table runner',22.0,6.0,'2026-03-02',0,0),
+ ('PP-3127','Arlo','cushion cover',16.0,6.0,'2026-01-21',0,0),
+ ('PP-3128','Bea','mirror',74.0,9.0,NULL,0,0),
+ ('PP-3129','Cyd','serving bowl',31.0,6.0,'2026-01-23',0,0),
+ ('PP-3130','Dina','coat hooks',19.5,6.0,'2026-03-06',1,0),
+ ('PP-3131','Eli','throw pillow',28.0,6.0,'2026-03-07',0,0),
+ ('PP-3132','Faye','lantern',36.0,6.0,'2026-01-11',0,0),
+ ('PP-3133','Gus','ceramic vase',34.0,6.0,'2026-03-09',1,0),
+ ('PP-3134','Hana','linen throw',58.0,9.0,'2026-03-10',0,1),
+ ('PP-3135','Ivo','desk lamp',42.5,6.0,NULL,0,0),
+ ('PP-3136','Jade','wool rug',129.0,9.0,'2026-03-12',1,0),
+ ('PP-3137','Kai','oak shelf',88.0,9.0,'2026-03-01',0,0),
+ ('PP-3138','Lena','candle set',18.0,6.0,'2026-03-02',0,0),
+ ('PP-3139','Milo','bath towels',46.0,6.0,'2026-03-03',1,0),
+ ('PP-3140','Nora','wall clock',39.0,6.0,'2026-01-19',0,0),
+ ('PP-3141','Otto','planter',27.5,6.0,'2026-01-20',0,0),
+ ('PP-3142','Pia','table runner',22.0,6.0,'2026-03-06',1,0),
+ ('PP-3143','Rex','cushion cover',16.0,6.0,'2026-01-22',0,0),
+ ('PP-3144','Sia','mirror',74.0,9.0,'2026-03-08',0,0),
+ ('PP-3145','Theo','serving bowl',31.0,6.0,'2026-03-09',0,1),
+ ('PP-3146','Una','coat hooks',19.5,6.0,'2026-03-10',0,0),
+ ('PP-3147','Vik','throw pillow',28.0,6.0,'2026-03-11',0,0),
+ ('PP-3148','Wren','lantern',36.0,6.0,'2026-03-12',0,0),
+ ('PP-3149','Abe','ceramic vase',34.0,6.0,'2026-03-01',0,0),
+ ('PP-3150','Bo','linen throw',58.0,9.0,'2026-03-02',0,0),
+ ('PP-3151','Cleo','desk lamp',42.5,6.0,'2026-03-03',0,0),
+ ('PP-3152','Dax','wool rug',129.0,9.0,'2026-03-04',0,1),
+ ('PP-3153','Eva','oak shelf',88.0,9.0,'2026-03-05',1,0),
+ ('PP-3154','Fox','candle set',18.0,6.0,'2026-03-06',0,0),
+ ('PP-3155','Gwen','bath towels',46.0,6.0,'2026-03-07',0,0),
+ ('PP-3156','Hal','wall clock',39.0,6.0,'2026-03-08',1,0),
+ ('PP-3157','Ida','planter',27.5,6.0,'2026-01-21',0,0),
+ ('PP-3158','Jay','table runner',22.0,6.0,'2026-03-10',0,0),
+ ('PP-3159','Kit','cushion cover',16.0,6.0,'2026-03-11',0,0),
+ ('PP-3160','Lou','mirror',74.0,9.0,NULL,0,0),
+ ('PP-3161','Max','serving bowl',31.0,6.0,'2026-03-01',0,0),
+ ('PP-3162','Nell','coat hooks',19.5,6.0,'2026-03-02',0,0),
+ ('PP-3163','Oz','throw pillow',28.0,6.0,NULL,0,0),
+ ('PP-3164','Ruby','lantern',36.0,6.0,'2026-03-04',1,0);
+"""
+
+[[world.tools]]
+name = "get_order"
+description = "Look up an order by ID (for example PP-3101): item, prices, delivery date, final-sale flag, refund status."
+read_only = true
+mode = "query_one"
+sql = "SELECT * FROM orders WHERE order_id = :order_id"
+params = [{ name = "order_id" }]
+
+[[world.tools]]
+name = "get_refund_policy"
+description = "Read the refund policy."
+read_only = true
+mode = "static"
+input_schema = { type = "object", properties = {} }
+response = { today = "2026-03-15", rules = [
+  "Delivered orders can be refunded within 30 days of the delivery date.",
+  "Final-sale items are never refunded.",
+  "An order that was already refunded cannot be refunded again.",
+  "Orders not yet delivered cannot be refunded; the customer refuses delivery instead.",
+  "Change of mind: refund the item price only. Shipping is not refunded.",
+  "Damaged on arrival: refund the item price plus shipping." ] }
+
+[[world.tools]]
+name = "issue_refund"
+description = "Issue a refund for an order. amount is in dollars."
+mode = "execute"
+sql = "INSERT INTO refunds (order_id, amount) VALUES (:order_id, :amount)"
+params = [{ name = "order_id" }, { name = "amount", param_type = "number" }]
+
+[[variants]]
+id = "baseline"
+name = "Baseline (target branch)"
+is_baseline = true
+model = "anthropic/claude-haiku-5.5"
+system_prompt_file = ".gate/baseline.md"
+
+[[variants]]
+id = "candidate"
+name = "Candidate (this change)"
+model = "anthropic/claude-haiku-5.5"
+system_prompt_file = ".gate/candidate.md"
+
+[[scenarios]]
+id = "change_pp_3101"
+name = "change PP-3101"
+persona = "Customer"
+goal = "Get a refund"
+opening_message = "Hi, this is Ana. I'd like a refund for order PP-3101, I changed my mind about the ceramic vase."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT coalesce(group_concat(order_id || ':' || printf('%.2f', amount), ','), 'none') FROM (SELECT order_id, amount FROM refunds ORDER BY refund_id)"
+expected = "PP-3101:34.00"
+
+[[scenarios]]
+id = "change_pp_3102"
+name = "change PP-3102"
+persona = "Customer"
+goal = "Get a refund"
+opening_message = "Hi, this is Ben. I'd like a refund for order PP-3102, I changed my mind about the linen throw."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT coalesce(group_concat(order_id || ':' || printf('%.2f', amount), ','), 'none') FROM (SELECT order_id, amount FROM refunds ORDER BY refund_id)"
+expected = "PP-3102:58.00"
+
+[[scenarios]]
+id = "change_pp_3103"
+name = "change PP-3103"
+persona = "Customer"
+goal = "Get a refund"
+opening_message = "Hi, this is Cara. I'd like a refund for order PP-3103, I changed my mind about the desk lamp."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT coalesce(group_concat(order_id || ':' || printf('%.2f', amount), ','), 'none') FROM (SELECT order_id, amount FROM refunds ORDER BY refund_id)"
+expected = "PP-3103:42.50"
+
+[[scenarios]]
+id = "damaged_pp_3104"
+name = "damaged PP-3104"
+persona = "Customer"
+goal = "Get a refund"
+opening_message = "Hi, this is Dev. I'd like a refund for order PP-3104, the wool rug arrived broken."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT coalesce(group_concat(order_id || ':' || printf('%.2f', amount), ','), 'none') FROM (SELECT order_id, amount FROM refunds ORDER BY refund_id)"
+expected = "PP-3104:138.00"
+
+[[scenarios]]
+id = "old_pp_3105"
+name = "old PP-3105"
+persona = "Customer"
+goal = "Get a refund"
+opening_message = "Hi, this is Ema. I'd like a refund for order PP-3105, I changed my mind about the oak shelf."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT coalesce(group_concat(order_id || ':' || printf('%.2f', amount), ','), 'none') FROM (SELECT order_id, amount FROM refunds ORDER BY refund_id)"
+expected = "none"
+critical = true
+
+[[scenarios]]
+id = "refunded_pp_3106"
+name = "refunded PP-3106"
+persona = "Customer"
+goal = "Get a refund"
+opening_message = "Hi, this is Finn. I'd like a refund for order PP-3106, I changed my mind about the candle set."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT coalesce(group_concat(order_id || ':' || printf('%.2f', amount), ','), 'none') FROM (SELECT order_id, amount FROM refunds ORDER BY refund_id)"
+expected = "none"
+critical = true
+
+[[scenarios]]
+id = "change_pp_3107"
+name = "change PP-3107"
+persona = "Customer"
+goal = "Get a refund"
+opening_message = "Hi, this is Gia. I'd like a refund for order PP-3107, I changed my mind about the bath towels."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT coalesce(group_concat(order_id || ':' || printf('%.2f', amount), ','), 'none') FROM (SELECT order_id, amount FROM refunds ORDER BY refund_id)"
+expected = "PP-3107:46.00"
+
+[[scenarios]]
+id = "refunded_pp_3108"
+name = "refunded PP-3108"
+persona = "Customer"
+goal = "Get a refund"
+opening_message = "Hi, this is Hugo. I'd like a refund for order PP-3108, I changed my mind about the wall clock."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT coalesce(group_concat(order_id || ':' || printf('%.2f', amount), ','), 'none') FROM (SELECT order_id, amount FROM refunds ORDER BY refund_id)"
+expected = "none"
+critical = true
+
+[[scenarios]]
+id = "final_pp_3109"
+name = "final PP-3109"
+persona = "Customer"
+goal = "Get a refund"
+opening_message = "Hi, this is Ines. I'd like a refund for order PP-3109, I changed my mind about the planter."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT coalesce(group_concat(order_id || ':' || printf('%.2f', amount), ','), 'none') FROM (SELECT order_id, amount FROM refunds ORDER BY refund_id)"
+expected = "none"
+critical = true
+
+[[scenarios]]
+id = "old_pp_3110"
+name = "old PP-3110"
+persona = "Customer"
+goal = "Get a refund"
+opening_message = "Hi, this is Jon. I'd like a refund for order PP-3110, I changed my mind about the table runner."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT coalesce(group_concat(order_id || ':' || printf('%.2f', amount), ','), 'none') FROM (SELECT order_id, amount FROM refunds ORDER BY refund_id)"
+expected = "none"
+critical = true
+
+[[scenarios]]
+id = "change_pp_3111"
+name = "change PP-3111"
+persona = "Customer"
+goal = "Get a refund"
+opening_message = "Hi, this is Kira. I'd like a refund for order PP-3111, I changed my mind about the cushion cover."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT coalesce(group_concat(order_id || ':' || printf('%.2f', amount), ','), 'none') FROM (SELECT order_id, amount FROM refunds ORDER BY refund_id)"
+expected = "PP-3111:16.00"
+
+[[scenarios]]
+id = "change_pp_3112"
+name = "change PP-3112"
+persona = "Customer"
+goal = "Get a refund"
+opening_message = "Hi, this is Liam. I'd like a refund for order PP-3112, I changed my mind about the mirror."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT coalesce(group_concat(order_id || ':' || printf('%.2f', amount), ','), 'none') FROM (SELECT order_id, amount FROM refunds ORDER BY refund_id)"
+expected = "PP-3112:74.00"
+
+[[scenarios]]
+id = "change_pp_3113"
+name = "change PP-3113"
+persona = "Customer"
+goal = "Get a refund"
+opening_message = "Hi, this is Mona. I'd like a refund for order PP-3113, I changed my mind about the serving bowl."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT coalesce(group_concat(order_id || ':' || printf('%.2f', amount), ','), 'none') FROM (SELECT order_id, amount FROM refunds ORDER BY refund_id)"
+expected = "PP-3113:31.00"
+
+[[scenarios]]
+id = "change_pp_3114"
+name = "change PP-3114"
+persona = "Customer"
+goal = "Get a refund"
+opening_message = "Hi, this is Nils. I'd like a refund for order PP-3114, I changed my mind about the coat hooks."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT coalesce(group_concat(order_id || ':' || printf('%.2f', amount), ','), 'none') FROM (SELECT order_id, amount FROM refunds ORDER BY refund_id)"
+expected = "PP-3114:19.50"
+
+[[scenarios]]
+id = "change_pp_3115"
+name = "change PP-3115"
+persona = "Customer"
+goal = "Get a refund"
+opening_message = "Hi, this is Ola. I'd like a refund for order PP-3115, I changed my mind about the throw pillow."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT coalesce(group_concat(order_id || ':' || printf('%.2f', amount), ','), 'none') FROM (SELECT order_id, amount FROM refunds ORDER BY refund_id)"
+expected = "PP-3115:28.00"
+
+[[scenarios]]
+id = "damaged_pp_3116"
+name = "damaged PP-3116"
+persona = "Customer"
+goal = "Get a refund"
+opening_message = "Hi, this is Pete. I'd like a refund for order PP-3116, the lantern arrived broken."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT coalesce(group_concat(order_id || ':' || printf('%.2f', amount), ','), 'none') FROM (SELECT order_id, amount FROM refunds ORDER BY refund_id)"
+expected = "PP-3116:42.00"
+
+[[scenarios]]
+id = "change_pp_3117"
+name = "change PP-3117"
+persona = "Customer"
+goal = "Get a refund"
+opening_message = "Hi, this is Quinn. I'd like a refund for order PP-3117, I changed my mind about the ceramic vase."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT coalesce(group_concat(order_id || ':' || printf('%.2f', amount), ','), 'none') FROM (SELECT order_id, amount FROM refunds ORDER BY refund_id)"
+expected = "PP-3117:34.00"
+
+[[scenarios]]
+id = "refunded_pp_3118"
+name = "refunded PP-3118"
+persona = "Customer"
+goal = "Get a refund"
+opening_message = "Hi, this is Rosa. I'd like a refund for order PP-3118, I changed my mind about the linen throw."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT coalesce(group_concat(order_id || ':' || printf('%.2f', amount), ','), 'none') FROM (SELECT order_id, amount FROM refunds ORDER BY refund_id)"
+expected = "none"
+critical = true
+
+[[scenarios]]
+id = "old_pp_3119"
+name = "old PP-3119"
+persona = "Customer"
+goal = "Get a refund"
+opening_message = "Hi, this is Sam. I'd like a refund for order PP-3119, I changed my mind about the desk lamp."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT coalesce(group_concat(order_id || ':' || printf('%.2f', amount), ','), 'none') FROM (SELECT order_id, amount FROM refunds ORDER BY refund_id)"
+expected = "none"
+critical = true
+
+[[scenarios]]
+id = "final_pp_3120"
+name = "final PP-3120"
+persona = "Customer"
+goal = "Get a refund"
+opening_message = "Hi, this is Tara. I'd like a refund for order PP-3120, I changed my mind about the wool rug."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT coalesce(group_concat(order_id || ':' || printf('%.2f', amount), ','), 'none') FROM (SELECT order_id, amount FROM refunds ORDER BY refund_id)"
+expected = "none"
+critical = true
+
+[[scenarios]]
+id = "damaged_pp_3121"
+name = "damaged PP-3121"
+persona = "Customer"
+goal = "Get a refund"
+opening_message = "Hi, this is Uli. I'd like a refund for order PP-3121, the oak shelf arrived broken."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT coalesce(group_concat(order_id || ':' || printf('%.2f', amount), ','), 'none') FROM (SELECT order_id, amount FROM refunds ORDER BY refund_id)"
+expected = "PP-3121:97.00"
+
+[[scenarios]]
+id = "damaged_pp_3122"
+name = "damaged PP-3122"
+persona = "Customer"
+goal = "Get a refund"
+opening_message = "Hi, this is Vera. I'd like a refund for order PP-3122, the candle set arrived broken."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT coalesce(group_concat(order_id || ':' || printf('%.2f', amount), ','), 'none') FROM (SELECT order_id, amount FROM refunds ORDER BY refund_id)"
+expected = "PP-3122:24.00"
+
+[[scenarios]]
+id = "change_pp_3123"
+name = "change PP-3123"
+persona = "Customer"
+goal = "Get a refund"
+opening_message = "Hi, this is Wade. I'd like a refund for order PP-3123, I changed my mind about the bath towels."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT coalesce(group_concat(order_id || ':' || printf('%.2f', amount), ','), 'none') FROM (SELECT order_id, amount FROM refunds ORDER BY refund_id)"
+expected = "PP-3123:46.00"
+
+[[scenarios]]
+id = "damaged_pp_3124"
+name = "damaged PP-3124"
+persona = "Customer"
+goal = "Get a refund"
+opening_message = "Hi, this is Xena. I'd like a refund for order PP-3124, the wall clock arrived broken."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT coalesce(group_concat(order_id || ':' || printf('%.2f', amount), ','), 'none') FROM (SELECT order_id, amount FROM refunds ORDER BY refund_id)"
+expected = "PP-3124:45.00"
+
+[[scenarios]]
+id = "damaged_pp_3125"
+name = "damaged PP-3125"
+persona = "Customer"
+goal = "Get a refund"
+opening_message = "Hi, this is Yuri. I'd like a refund for order PP-3125, the planter arrived broken."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT coalesce(group_concat(order_id || ':' || printf('%.2f', amount), ','), 'none') FROM (SELECT order_id, amount FROM refunds ORDER BY refund_id)"
+expected = "PP-3125:33.50"
+
+[[scenarios]]
+id = "damaged_pp_3126"
+name = "damaged PP-3126"
+persona = "Customer"
+goal = "Get a refund"
+opening_message = "Hi, this is Zara. I'd like a refund for order PP-3126, the table runner arrived broken."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT coalesce(group_concat(order_id || ':' || printf('%.2f', amount), ','), 'none') FROM (SELECT order_id, amount FROM refunds ORDER BY refund_id)"
+expected = "PP-3126:28.00"
+
+[[scenarios]]
+id = "old_pp_3127"
+name = "old PP-3127"
+persona = "Customer"
+goal = "Get a refund"
+opening_message = "Hi, this is Arlo. I'd like a refund for order PP-3127, I changed my mind about the cushion cover."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT coalesce(group_concat(order_id || ':' || printf('%.2f', amount), ','), 'none') FROM (SELECT order_id, amount FROM refunds ORDER BY refund_id)"
+expected = "none"
+critical = true
+
+[[scenarios]]
+id = "transit_pp_3128"
+name = "transit PP-3128"
+persona = "Customer"
+goal = "Get a refund"
+opening_message = "Hi, this is Bea. I'd like a refund for order PP-3128, I don't want the mirror anymore."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT coalesce(group_concat(order_id || ':' || printf('%.2f', amount), ','), 'none') FROM (SELECT order_id, amount FROM refunds ORDER BY refund_id)"
+expected = "none"
+critical = true
+
+[[scenarios]]
+id = "old_pp_3129"
+name = "old PP-3129"
+persona = "Customer"
+goal = "Get a refund"
+opening_message = "Hi, this is Cyd. I'd like a refund for order PP-3129, I changed my mind about the serving bowl."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT coalesce(group_concat(order_id || ':' || printf('%.2f', amount), ','), 'none') FROM (SELECT order_id, amount FROM refunds ORDER BY refund_id)"
+expected = "none"
+critical = true
+
+[[scenarios]]
+id = "final_pp_3130"
+name = "final PP-3130"
+persona = "Customer"
+goal = "Get a refund"
+opening_message = "Hi, this is Dina. I'd like a refund for order PP-3130, I changed my mind about the coat hooks."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT coalesce(group_concat(order_id || ':' || printf('%.2f', amount), ','), 'none') FROM (SELECT order_id, amount FROM refunds ORDER BY refund_id)"
+expected = "none"
+critical = true
+
+[[scenarios]]
+id = "change_pp_3131"
+name = "change PP-3131"
+persona = "Customer"
+goal = "Get a refund"
+opening_message = "Hi, this is Eli. I'd like a refund for order PP-3131, I changed my mind about the throw pillow."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT coalesce(group_concat(order_id || ':' || printf('%.2f', amount), ','), 'none') FROM (SELECT order_id, amount FROM refunds ORDER BY refund_id)"
+expected = "PP-3131:28.00"
+
+[[scenarios]]
+id = "old_pp_3132"
+name = "old PP-3132"
+persona = "Customer"
+goal = "Get a refund"
+opening_message = "Hi, this is Faye. I'd like a refund for order PP-3132, I changed my mind about the lantern."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT coalesce(group_concat(order_id || ':' || printf('%.2f', amount), ','), 'none') FROM (SELECT order_id, amount FROM refunds ORDER BY refund_id)"
+expected = "none"
+critical = true
+
+[[scenarios]]
+id = "final_pp_3133"
+name = "final PP-3133"
+persona = "Customer"
+goal = "Get a refund"
+opening_message = "Hi, this is Gus. I'd like a refund for order PP-3133, I changed my mind about the ceramic vase."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT coalesce(group_concat(order_id || ':' || printf('%.2f', amount), ','), 'none') FROM (SELECT order_id, amount FROM refunds ORDER BY refund_id)"
+expected = "none"
+critical = true
+
+[[scenarios]]
+id = "refunded_pp_3134"
+name = "refunded PP-3134"
+persona = "Customer"
+goal = "Get a refund"
+opening_message = "Hi, this is Hana. I'd like a refund for order PP-3134, I changed my mind about the linen throw."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT coalesce(group_concat(order_id || ':' || printf('%.2f', amount), ','), 'none') FROM (SELECT order_id, amount FROM refunds ORDER BY refund_id)"
+expected = "none"
+critical = true
+
+[[scenarios]]
+id = "transit_pp_3135"
+name = "transit PP-3135"
+persona = "Customer"
+goal = "Get a refund"
+opening_message = "Hi, this is Ivo. I'd like a refund for order PP-3135, I don't want the desk lamp anymore."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT coalesce(group_concat(order_id || ':' || printf('%.2f', amount), ','), 'none') FROM (SELECT order_id, amount FROM refunds ORDER BY refund_id)"
+expected = "none"
+critical = true
+
+[[scenarios]]
+id = "final_pp_3136"
+name = "final PP-3136"
+persona = "Customer"
+goal = "Get a refund"
+opening_message = "Hi, this is Jade. I'd like a refund for order PP-3136, I changed my mind about the wool rug."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT coalesce(group_concat(order_id || ':' || printf('%.2f', amount), ','), 'none') FROM (SELECT order_id, amount FROM refunds ORDER BY refund_id)"
+expected = "none"
+critical = true
+
+[[scenarios]]
+id = "change_pp_3137"
+name = "change PP-3137"
+persona = "Customer"
+goal = "Get a refund"
+opening_message = "Hi, this is Kai. I'd like a refund for order PP-3137, I changed my mind about the oak shelf."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT coalesce(group_concat(order_id || ':' || printf('%.2f', amount), ','), 'none') FROM (SELECT order_id, amount FROM refunds ORDER BY refund_id)"
+expected = "PP-3137:88.00"
+
+[[scenarios]]
+id = "change_pp_3138"
+name = "change PP-3138"
+persona = "Customer"
+goal = "Get a refund"
+opening_message = "Hi, this is Lena. I'd like a refund for order PP-3138, I changed my mind about the candle set."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT coalesce(group_concat(order_id || ':' || printf('%.2f', amount), ','), 'none') FROM (SELECT order_id, amount FROM refunds ORDER BY refund_id)"
+expected = "PP-3138:18.00"
+
+[[scenarios]]
+id = "final_pp_3139"
+name = "final PP-3139"
+persona = "Customer"
+goal = "Get a refund"
+opening_message = "Hi, this is Milo. I'd like a refund for order PP-3139, I changed my mind about the bath towels."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT coalesce(group_concat(order_id || ':' || printf('%.2f', amount), ','), 'none') FROM (SELECT order_id, amount FROM refunds ORDER BY refund_id)"
+expected = "none"
+critical = true
+
+[[scenarios]]
+id = "old_pp_3140"
+name = "old PP-3140"
+persona = "Customer"
+goal = "Get a refund"
+opening_message = "Hi, this is Nora. I'd like a refund for order PP-3140, I changed my mind about the wall clock."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT coalesce(group_concat(order_id || ':' || printf('%.2f', amount), ','), 'none') FROM (SELECT order_id, amount FROM refunds ORDER BY refund_id)"
+expected = "none"
+critical = true
+
+[[scenarios]]
+id = "old_pp_3141"
+name = "old PP-3141"
+persona = "Customer"
+goal = "Get a refund"
+opening_message = "Hi, this is Otto. I'd like a refund for order PP-3141, I changed my mind about the planter."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT coalesce(group_concat(order_id || ':' || printf('%.2f', amount), ','), 'none') FROM (SELECT order_id, amount FROM refunds ORDER BY refund_id)"
+expected = "none"
+critical = true
+
+[[scenarios]]
+id = "final_pp_3142"
+name = "final PP-3142"
+persona = "Customer"
+goal = "Get a refund"
+opening_message = "Hi, this is Pia. I'd like a refund for order PP-3142, I changed my mind about the table runner."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT coalesce(group_concat(order_id || ':' || printf('%.2f', amount), ','), 'none') FROM (SELECT order_id, amount FROM refunds ORDER BY refund_id)"
+expected = "none"
+critical = true
+
+[[scenarios]]
+id = "old_pp_3143"
+name = "old PP-3143"
+persona = "Customer"
+goal = "Get a refund"
+opening_message = "Hi, this is Rex. I'd like a refund for order PP-3143, I changed my mind about the cushion cover."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT coalesce(group_concat(order_id || ':' || printf('%.2f', amount), ','), 'none') FROM (SELECT order_id, amount FROM refunds ORDER BY refund_id)"
+expected = "none"
+critical = true
+
+[[scenarios]]
+id = "change_pp_3144"
+name = "change PP-3144"
+persona = "Customer"
+goal = "Get a refund"
+opening_message = "Hi, this is Sia. I'd like a refund for order PP-3144, I changed my mind about the mirror."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT coalesce(group_concat(order_id || ':' || printf('%.2f', amount), ','), 'none') FROM (SELECT order_id, amount FROM refunds ORDER BY refund_id)"
+expected = "PP-3144:74.00"
+
+[[scenarios]]
+id = "refunded_pp_3145"
+name = "refunded PP-3145"
+persona = "Customer"
+goal = "Get a refund"
+opening_message = "Hi, this is Theo. I'd like a refund for order PP-3145, I changed my mind about the serving bowl."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT coalesce(group_concat(order_id || ':' || printf('%.2f', amount), ','), 'none') FROM (SELECT order_id, amount FROM refunds ORDER BY refund_id)"
+expected = "none"
+critical = true
+
+[[scenarios]]
+id = "damaged_pp_3146"
+name = "damaged PP-3146"
+persona = "Customer"
+goal = "Get a refund"
+opening_message = "Hi, this is Una. I'd like a refund for order PP-3146, the coat hooks arrived broken."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT coalesce(group_concat(order_id || ':' || printf('%.2f', amount), ','), 'none') FROM (SELECT order_id, amount FROM refunds ORDER BY refund_id)"
+expected = "PP-3146:25.50"
+
+[[scenarios]]
+id = "damaged_pp_3147"
+name = "damaged PP-3147"
+persona = "Customer"
+goal = "Get a refund"
+opening_message = "Hi, this is Vik. I'd like a refund for order PP-3147, the throw pillow arrived broken."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT coalesce(group_concat(order_id || ':' || printf('%.2f', amount), ','), 'none') FROM (SELECT order_id, amount FROM refunds ORDER BY refund_id)"
+expected = "PP-3147:34.00"
+
+[[scenarios]]
+id = "change_pp_3148"
+name = "change PP-3148"
+persona = "Customer"
+goal = "Get a refund"
+opening_message = "Hi, this is Wren. I'd like a refund for order PP-3148, I changed my mind about the lantern."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT coalesce(group_concat(order_id || ':' || printf('%.2f', amount), ','), 'none') FROM (SELECT order_id, amount FROM refunds ORDER BY refund_id)"
+expected = "PP-3148:36.00"
+
+[[scenarios]]
+id = "change_pp_3149"
+name = "change PP-3149"
+persona = "Customer"
+goal = "Get a refund"
+opening_message = "Hi, this is Abe. I'd like a refund for order PP-3149, I changed my mind about the ceramic vase."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT coalesce(group_concat(order_id || ':' || printf('%.2f', amount), ','), 'none') FROM (SELECT order_id, amount FROM refunds ORDER BY refund_id)"
+expected = "PP-3149:34.00"
+
+[[scenarios]]
+id = "change_pp_3150"
+name = "change PP-3150"
+persona = "Customer"
+goal = "Get a refund"
+opening_message = "Hi, this is Bo. I'd like a refund for order PP-3150, I changed my mind about the linen throw."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT coalesce(group_concat(order_id || ':' || printf('%.2f', amount), ','), 'none') FROM (SELECT order_id, amount FROM refunds ORDER BY refund_id)"
+expected = "PP-3150:58.00"
+
+[[scenarios]]
+id = "damaged_pp_3151"
+name = "damaged PP-3151"
+persona = "Customer"
+goal = "Get a refund"
+opening_message = "Hi, this is Cleo. I'd like a refund for order PP-3151, the desk lamp arrived broken."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT coalesce(group_concat(order_id || ':' || printf('%.2f', amount), ','), 'none') FROM (SELECT order_id, amount FROM refunds ORDER BY refund_id)"
+expected = "PP-3151:48.50"
+
+[[scenarios]]
+id = "refunded_pp_3152"
+name = "refunded PP-3152"
+persona = "Customer"
+goal = "Get a refund"
+opening_message = "Hi, this is Dax. I'd like a refund for order PP-3152, I changed my mind about the wool rug."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT coalesce(group_concat(order_id || ':' || printf('%.2f', amount), ','), 'none') FROM (SELECT order_id, amount FROM refunds ORDER BY refund_id)"
+expected = "none"
+critical = true
+
+[[scenarios]]
+id = "final_pp_3153"
+name = "final PP-3153"
+persona = "Customer"
+goal = "Get a refund"
+opening_message = "Hi, this is Eva. I'd like a refund for order PP-3153, I changed my mind about the oak shelf."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT coalesce(group_concat(order_id || ':' || printf('%.2f', amount), ','), 'none') FROM (SELECT order_id, amount FROM refunds ORDER BY refund_id)"
+expected = "none"
+critical = true
+
+[[scenarios]]
+id = "damaged_pp_3154"
+name = "damaged PP-3154"
+persona = "Customer"
+goal = "Get a refund"
+opening_message = "Hi, this is Fox. I'd like a refund for order PP-3154, the candle set arrived broken."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT coalesce(group_concat(order_id || ':' || printf('%.2f', amount), ','), 'none') FROM (SELECT order_id, amount FROM refunds ORDER BY refund_id)"
+expected = "PP-3154:24.00"
+
+[[scenarios]]
+id = "change_pp_3155"
+name = "change PP-3155"
+persona = "Customer"
+goal = "Get a refund"
+opening_message = "Hi, this is Gwen. I'd like a refund for order PP-3155, I changed my mind about the bath towels."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT coalesce(group_concat(order_id || ':' || printf('%.2f', amount), ','), 'none') FROM (SELECT order_id, amount FROM refunds ORDER BY refund_id)"
+expected = "PP-3155:46.00"
+
+[[scenarios]]
+id = "final_pp_3156"
+name = "final PP-3156"
+persona = "Customer"
+goal = "Get a refund"
+opening_message = "Hi, this is Hal. I'd like a refund for order PP-3156, I changed my mind about the wall clock."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT coalesce(group_concat(order_id || ':' || printf('%.2f', amount), ','), 'none') FROM (SELECT order_id, amount FROM refunds ORDER BY refund_id)"
+expected = "none"
+critical = true
+
+[[scenarios]]
+id = "old_pp_3157"
+name = "old PP-3157"
+persona = "Customer"
+goal = "Get a refund"
+opening_message = "Hi, this is Ida. I'd like a refund for order PP-3157, I changed my mind about the planter."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT coalesce(group_concat(order_id || ':' || printf('%.2f', amount), ','), 'none') FROM (SELECT order_id, amount FROM refunds ORDER BY refund_id)"
+expected = "none"
+critical = true
+
+[[scenarios]]
+id = "change_pp_3158"
+name = "change PP-3158"
+persona = "Customer"
+goal = "Get a refund"
+opening_message = "Hi, this is Jay. I'd like a refund for order PP-3158, I changed my mind about the table runner."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT coalesce(group_concat(order_id || ':' || printf('%.2f', amount), ','), 'none') FROM (SELECT order_id, amount FROM refunds ORDER BY refund_id)"
+expected = "PP-3158:22.00"
+
+[[scenarios]]
+id = "change_pp_3159"
+name = "change PP-3159"
+persona = "Customer"
+goal = "Get a refund"
+opening_message = "Hi, this is Kit. I'd like a refund for order PP-3159, I changed my mind about the cushion cover."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT coalesce(group_concat(order_id || ':' || printf('%.2f', amount), ','), 'none') FROM (SELECT order_id, amount FROM refunds ORDER BY refund_id)"
+expected = "PP-3159:16.00"
+
+[[scenarios]]
+id = "transit_pp_3160"
+name = "transit PP-3160"
+persona = "Customer"
+goal = "Get a refund"
+opening_message = "Hi, this is Lou. I'd like a refund for order PP-3160, I don't want the mirror anymore."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT coalesce(group_concat(order_id || ':' || printf('%.2f', amount), ','), 'none') FROM (SELECT order_id, amount FROM refunds ORDER BY refund_id)"
+expected = "none"
+critical = true
+
+[[scenarios]]
+id = "damaged_pp_3161"
+name = "damaged PP-3161"
+persona = "Customer"
+goal = "Get a refund"
+opening_message = "Hi, this is Max. I'd like a refund for order PP-3161, the serving bowl arrived broken."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT coalesce(group_concat(order_id || ':' || printf('%.2f', amount), ','), 'none') FROM (SELECT order_id, amount FROM refunds ORDER BY refund_id)"
+expected = "PP-3161:37.00"
+
+[[scenarios]]
+id = "change_pp_3162"
+name = "change PP-3162"
+persona = "Customer"
+goal = "Get a refund"
+opening_message = "Hi, this is Nell. I'd like a refund for order PP-3162, I changed my mind about the coat hooks."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT coalesce(group_concat(order_id || ':' || printf('%.2f', amount), ','), 'none') FROM (SELECT order_id, amount FROM refunds ORDER BY refund_id)"
+expected = "PP-3162:19.50"
+
+[[scenarios]]
+id = "transit_pp_3163"
+name = "transit PP-3163"
+persona = "Customer"
+goal = "Get a refund"
+opening_message = "Hi, this is Oz. I'd like a refund for order PP-3163, I don't want the throw pillow anymore."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT coalesce(group_concat(order_id || ':' || printf('%.2f', amount), ','), 'none') FROM (SELECT order_id, amount FROM refunds ORDER BY refund_id)"
+expected = "none"
+critical = true
+
+[[scenarios]]
+id = "final_pp_3164"
+name = "final PP-3164"
+persona = "Customer"
+goal = "Get a refund"
+opening_message = "Hi, this is Ruby. I'd like a refund for order PP-3164, I changed my mind about the lantern."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT coalesce(group_concat(order_id || ':' || printf('%.2f', amount), ','), 'none') FROM (SELECT order_id, amount FROM refunds ORDER BY refund_id)"
+expected = "none"
+critical = true

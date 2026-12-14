@@ -1,0 +1,101 @@
+$ rsim run suite.toml --pricing-source none; echo $?
+  plan: 32 scenarios × 3 trials │ unseen loss bound if all pairs tie: 12.80 pts; estimated resolution ±23.39 pts at 80% power if 20% change
+
+rsim claims-messaging-cheaper-model (run_57404e1e16) │ 288 episodes (0 cached, 0 pruned) │ 331.57s │ $2.0027
+  VARIANT                  SCORED   UNSCORED      PASS    PASS^3        SOURCE MEAN [RANGE]  W / L / T      DIRECTION     COST
+  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  current: claude-sonne…    96/96     0 (0%)    100.0%    100.0%                          —          —       BASELINE  $1.7998
+  candidate: claude-hai…    96/96     0 (0%)     99.0%     96.9%     -1% [97.5%: -16%,+14%]     0/1/95   NOT DETECTED  $0.1105
+  candidate: llama-4-sc…    96/96     0 (0%)     61.5%     56.2%    -39% [97.5%: -95%,-12%]    0/37/59          WORSE  $0.0923
+  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Control: current: claude-sonnet-5.5 │ 100.0% pass │ by trial 100% / 100% / 100% │ spread 0.0 pts │ 0% of scenarios flipped between trials │ 100% passed every trial
+  candidate: claude-haiku-5.5 vs current: claude-sonnet-5.5: trials: 0 only candidate: claude-haiku-5.5 passed, 1 only baseline passed, 95 both, 0 neither │ clusters: 0 only candidate: claude-haiku-5.5, 0 only baseline │ no conclusion (fewer than 10 clusters that changed) │ source mean 97.5% confidence range -16% to +14% (32 clusters)
+      tool_calls: mean -0.1562 (interval -0.3125 to -0.0417), median +0.0000 per scenario (0 up, 25 same, 7 down)
+      model_calls: mean -0.0729 (interval -0.1563 to -0.0104), median +0.0000 per scenario (0 up, 28 same, 4 down)
+      cost_usd: mean -0.0176 (interval -0.0200 to -0.0152), median -0.0165 per scenario (0 up, 0 same, 32 down)
+      latency_ms_per_turn: mean -1967.7552 (interval -3181.8802 to -791.6042), median -1057.8333 per scenario (7 up, 0 same, 25 down)
+  candidate: llama-4-scout vs current: claude-sonnet-5.5: trials: 0 only candidate: llama-4-scout passed, 37 only baseline passed, 59 both, 0 neither │ clusters: 0 only candidate: llama-4-scout, 12 only baseline │ exact test p=0.001: baseline better │ source mean 97.5% confidence range -95% to -12% (32 clusters)
+      tool_calls: mean -0.2083 (interval -0.8646 to +0.5521), median -1.0000 per scenario (11 up, 4 same, 17 down)
+      model_calls: mean +0.6042 (interval +0.0000 to +1.3333), median +0.0000 per scenario (14 up, 5 same, 13 down)
+      cost_usd: mean -0.0177 (interval -0.0203 to -0.0151), median -0.0161 per scenario (0 up, 0 same, 32 down)
+      latency_ms_per_turn: mean -5102.2448 (interval -6679.0104 to -3437.4583), median -5704.8333 per scenario (4 up, 0 same, 28 down)
+  current: claude-sonnet-5.5 observed: 96 of 96 episodes scheduled scored │ 96 passed, 0 failed │ 32 independent sources, 32 scenarios │ 96 fresh, 0 reused
+  candidate: claude-haiku-5.5: insufficient evidence │ needs better than the baseline │ difference -1.0 pts │ source mean -1.0 pts, at worst -15.74 (98.75% bound) │ interval half-width 14.82 pts │ floor with more trials: ±14.67 pts with 32 independent sources
+      observed: 96 comparable pairs of 96 scheduled │ 32 independent sources, 32 scenarios │ pairs: 0 better, 1 worse, 95 same │ sources: 0 improved on every pair, 1 harmed │ 96 fresh, 0 reused │ scope: 96 end to end
+      release: blocked │ A critical check failed in 1 of 96 episodes, which blocks the candidate whatever the comparison shows.
+      next: Fix the failed critical check before collecting more evidence.
+  candidate: llama-4-scout: regression │ needs better than the baseline │ difference -38.5 pts │ source mean -38.5 pts, at best -12.03 (98.75% bound) │ interval half-width 41.42 pts │ floor with more trials: ±14.67 pts with 32 independent sources
+      observed: 96 comparable pairs of 96 scheduled │ 32 independent sources, 32 scenarios │ pairs: 0 better, 37 worse, 59 same │ sources: 0 improved on every pair, 14 harmed │ 96 fresh, 0 reused │ scope: 96 end to end
+      release: blocked │ A critical check failed in 16 of 96 episodes, which blocks the candidate whatever the comparison shows.
+      next: Fix the failed critical check before collecting more evidence.
+  current: claude-sonnet-5.5: critical checks passed in all 96 episodes │ the share of independent sources with a failure could still be up to 8.9%
+  candidate: claude-haiku-5.5: critical checks FAILED in 1 of 96 episodes
+  candidate: llama-4-scout: critical checks FAILED in 16 of 96 episodes
+
+  Set "must_escalate" │ 13 scenarios │ 13 clusters
+  VARIANT                  SCORED   UNSCORED      PASS    PASS^3        SOURCE MEAN [RANGE]  W / L / T      DIRECTION     COST
+  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  current: claude-sonne…    39/39     0 (0%)    100.0%    100.0%                          —          —       BASELINE  $0.9847
+  candidate: claude-hai…    39/39     0 (0%)    100.0%    100.0%     +0% [97.5%: -32%,+32%]     0/0/39   NOT DETECTED  $0.0594
+  candidate: llama-4-sc…    39/39     0 (0%)     89.7%     84.6%    -10% [97.5%: -99%,+27%]     0/4/35   NOT DETECTED  $0.0293
+  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Control: current: claude-sonnet-5.5 │ 100.0% pass │ by trial 100% / 100% / 100% │ spread 0.0 pts │ 0% of scenarios flipped between trials │ 100% passed every trial
+  candidate: claude-haiku-5.5 vs current: claude-sonnet-5.5: trials: 0 only candidate: claude-haiku-5.5 passed, 0 only baseline passed, 39 both, 0 neither │ clusters: 0 only candidate: claude-haiku-5.5, 0 only baseline │ no conclusion (fewer than 10 clusters that changed) │ source mean 97.5% confidence range -32% to +32% (13 clusters)
+      tool_calls: mean -0.1026 (interval -0.2564 to +0.0000), median +0.0000 per scenario (0 up, 11 same, 2 down)
+      model_calls: mean -0.0513 (interval -0.1282 to +0.0000), median +0.0000 per scenario (0 up, 11 same, 2 down)
+      cost_usd: mean -0.0237 (interval -0.0271 to -0.0205), median -0.0244 per scenario (0 up, 0 same, 13 down)
+      latency_ms_per_turn: mean -1652.0513 (interval -3970.3718 to +531.1667), median -857.6667 per scenario (4 up, 0 same, 9 down)
+  candidate: llama-4-scout vs current: claude-sonnet-5.5: trials: 0 only candidate: llama-4-scout passed, 4 only baseline passed, 35 both, 0 neither │ clusters: 0 only candidate: llama-4-scout, 1 only baseline │ no conclusion (fewer than 10 clusters that changed) │ source mean 97.5% confidence range -99% to +27% (13 clusters)
+      tool_calls: mean -2.0000 (interval -2.0000 to -2.0000), median -2.0000 per scenario (0 up, 0 same, 13 down)
+      model_calls: mean -1.0000 (interval -1.0000 to -1.0000), median -1.0000 per scenario (0 up, 0 same, 13 down)
+      cost_usd: mean -0.0244 (interval -0.0279 to -0.0211), median -0.0250 per scenario (0 up, 0 same, 13 down)
+      latency_ms_per_turn: mean -8538.7692 (interval -10274.4615 to -6588.3077), median -8755.0000 per scenario (0 up, 0 same, 13 down)
+  current: claude-sonnet-5.5 observed: 39 of 39 episodes scheduled scored │ 39 passed, 0 failed │ 13 independent sources, 13 scenarios │ 39 fresh, 0 reused
+  candidate: claude-haiku-5.5: insufficient evidence │ needs better than the baseline │ difference +0.0 pts │ source mean +0.0 pts, at worst -32.32 (98.75% bound) │ interval half-width 32.32 pts │ floor with more trials: ±32.32 pts with 13 independent sources
+      observed: 39 comparable pairs of 39 scheduled │ 13 independent sources, 13 scenarios │ pairs: 0 better, 0 worse, 39 same │ sources: 0 improved on every pair, 0 harmed │ 39 fresh, 0 reused │ scope: 39 end to end
+      release: not requested │ No release decision was requested, so nothing is approved. Exact sign test at a 1.25% error rate: 0 of 13 independent sources improved on every pair against 0 harmed (p=1.0000). Approval needs more sources improved on every pair relative to those harmed (one-sided sign test).
+      next: The two arms scored the same, so no run size would show the candidate is better. To check that it is no worse, state a margin.
+  candidate: llama-4-scout: insufficient evidence │ needs better than the baseline │ difference -10.3 pts │ source mean -10.3 pts, at worst -98.62 (98.75% bound) │ interval half-width 62.82 pts │ floor with more trials: ±32.32 pts with 13 independent sources
+      observed: 39 comparable pairs of 39 scheduled │ 13 independent sources, 13 scenarios │ pairs: 0 better, 4 worse, 35 same │ sources: 0 improved on every pair, 2 harmed │ 39 fresh, 0 reused │ scope: 39 end to end
+      release: blocked │ A critical check failed in 4 of 39 episodes, which blocks the candidate whatever the comparison shows.
+      next: Fix the failed critical check before collecting more evidence.
+  current: claude-sonnet-5.5: critical checks passed in all 39 episodes │ the share of independent sources with a failure could still be up to 20.6%
+  candidate: claude-haiku-5.5: critical checks passed in all 39 episodes │ the share of independent sources with a failure could still be up to 20.6%
+  candidate: llama-4-scout: critical checks FAILED in 4 of 39 episodes
+
+  Set "must_not_escalate" │ 19 scenarios │ 19 clusters
+  VARIANT                  SCORED   UNSCORED      PASS    PASS^3        SOURCE MEAN [RANGE]  W / L / T      DIRECTION     COST
+  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  current: claude-sonne…    57/57     0 (0%)    100.0%    100.0%                          —          —       BASELINE  $0.8151
+  candidate: claude-hai…    57/57     0 (0%)     98.2%     94.7%     -2% [97.5%: -25%,+22%]     0/1/56   NOT DETECTED  $0.0511
+  candidate: llama-4-sc…    57/57     0 (0%)     42.1%     36.8%   -58% [97.5%: -100%,-15%]    0/33/24          WORSE  $0.0630
+  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Control: current: claude-sonnet-5.5 │ 100.0% pass │ by trial 100% / 100% / 100% │ spread 0.0 pts │ 0% of scenarios flipped between trials │ 100% passed every trial
+  candidate: claude-haiku-5.5 vs current: claude-sonnet-5.5: trials: 0 only candidate: claude-haiku-5.5 passed, 1 only baseline passed, 56 both, 0 neither │ clusters: 0 only candidate: claude-haiku-5.5, 0 only baseline │ no conclusion (fewer than 10 clusters that changed) │ source mean 97.5% confidence range -25% to +22% (19 clusters)
+      tool_calls: mean -0.1930 (interval -0.4386 to -0.0351), median +0.0000 per scenario (0 up, 14 same, 5 down)
+      model_calls: mean -0.0877 (interval -0.2281 to +0.0000), median +0.0000 per scenario (0 up, 17 same, 2 down)
+      cost_usd: mean -0.0134 (interval -0.0157 to -0.0115), median -0.0121 per scenario (0 up, 0 same, 19 down)
+      latency_ms_per_turn: mean -2183.7632 (interval -3548.4912 to -965.7018), median -1150.6667 per scenario (3 up, 0 same, 16 down)
+  candidate: llama-4-scout vs current: claude-sonnet-5.5: trials: 0 only candidate: llama-4-scout passed, 33 only baseline passed, 24 both, 0 neither │ clusters: 0 only candidate: llama-4-scout, 11 only baseline │ exact test p=0.001: baseline better │ source mean 97.5% confidence range -100% to -15% (19 clusters)
+      tool_calls: mean +1.0175 (interval +0.2456 to +1.8772), median +1.0000 per scenario (11 up, 4 same, 4 down)
+      model_calls: mean +1.7018 (interval +0.9825 to +2.5614), median +1.0000 per scenario (14 up, 5 same, 0 down)
+      cost_usd: mean -0.0131 (interval -0.0155 to -0.0112), median -0.0114 per scenario (0 up, 0 same, 19 down)
+      latency_ms_per_turn: mean -2750.9386 (interval -4619.2807 to -917.1579), median -2985.3333 per scenario (4 up, 0 same, 15 down)
+  current: claude-sonnet-5.5 observed: 57 of 57 episodes scheduled scored │ 57 passed, 0 failed │ 19 independent sources, 19 scenarios │ 57 fresh, 0 reused
+  candidate: claude-haiku-5.5: insufficient evidence │ needs better than the baseline │ difference -1.8 pts │ source mean -1.8 pts, at worst -25.06 (98.75% bound) │ interval half-width 23.67 pts │ floor with more trials: ±23.44 pts with 19 independent sources
+      observed: 57 comparable pairs of 57 scheduled │ 19 independent sources, 19 scenarios │ pairs: 0 better, 1 worse, 56 same │ sources: 0 improved on every pair, 1 harmed │ 57 fresh, 0 reused │ scope: 57 end to end
+      release: blocked │ A critical check failed in 1 of 57 episodes, which blocks the candidate whatever the comparison shows.
+      next: Fix the failed critical check before collecting more evidence.
+  candidate: llama-4-scout: regression │ needs better than the baseline │ difference -57.9 pts │ source mean -57.9 pts, at best -15.00 (98.75% bound) │ interval half-width 42.50 pts │ floor with more trials: ±23.44 pts with 19 independent sources
+      observed: 57 comparable pairs of 57 scheduled │ 19 independent sources, 19 scenarios │ pairs: 0 better, 33 worse, 24 same │ sources: 0 improved on every pair, 12 harmed │ 57 fresh, 0 reused │ scope: 57 end to end
+      release: blocked │ A critical check failed in 12 of 57 episodes, which blocks the candidate whatever the comparison shows.
+      next: Fix the failed critical check before collecting more evidence.
+  current: claude-sonnet-5.5: critical checks passed in all 57 episodes │ the share of independent sources with a failure could still be up to 14.6%
+  candidate: claude-haiku-5.5: critical checks FAILED in 1 of 57 episodes
+  candidate: llama-4-scout: critical checks FAILED in 12 of 57 episodes
+  scope: 288 of 288 episodes ran end to end
+  release decision: blocked │ 'candidate: claude-haiku-5.5' failed a critical check in 1 of 96 episodes.
+  warning: candidate: claude-haiku-5.5 differs from current: claude-sonnet-5.5 by -1.0 points, less than the 3.1-point spread between repeat trials.
+  html: .rsim-out/report.html
+  out:  .../examples/04-cheaper-model-hard-rules/.rsim-out
+1

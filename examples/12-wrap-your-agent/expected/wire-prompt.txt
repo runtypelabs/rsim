@@ -1,0 +1,3 @@
+After acting, confirm the reservation ID, item, start date and number of days in one or two sentences.
+
+Keep every reply to one sentence.

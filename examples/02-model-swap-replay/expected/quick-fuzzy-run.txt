@@ -1,0 +1,24 @@
+  plan: 12 scenarios × 2 trials is too small for equal outcomes to clear a 10.0-pt margin (unseen loss bound 22.09 pts; need 29 independent scenarios and at least 10 pairs, ~122 scenarios if 20% change)
+
+rsim quillstack-reply-outcome (run_bc784c4527) │ 48 episodes (0 cached, 0 pruned) │ 20.00s │ $0.1474
+  VARIANT                  SCORED   UNSCORED      PASS    PASS^2        SOURCE MEAN [RANGE]  W / L / T      DIRECTION     COST
+  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  sonnet-5.5 (resampled)    24/24     0 (0%)     95.8%     91.7%                          —          —       BASELINE  $0.1379
+  haiku-5.5                 24/24     0 (0%)     83.3%     83.3%      -12% [95%: -98%,+24%]     0/3/21   NOT DETECTED  $0.0095
+  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Control: sonnet-5.5 (resampled) │ 95.8% pass │ by trial 100% / 92% │ spread 8.3 pts │ 8% of scenarios flipped between trials │ 92% passed every trial
+  haiku-5.5 vs sonnet-5.5 (resampled): trials: 0 only haiku-5.5 passed, 3 only baseline passed, 20 both, 1 neither │ clusters: 0 only haiku-5.5, 1 only baseline │ no conclusion (fewer than 10 clusters that changed) │ source mean 95% confidence range -98% to +24% (12 clusters)
+      tool_calls: mean +0.0000 (interval +0.0000 to +0.0000), median +0.0000 per scenario (0 up, 12 same, 0 down)
+      model_calls: mean +0.0000 (interval +0.0000 to +0.0000), median +0.0000 per scenario (0 up, 12 same, 0 down)
+      cost_usd: mean -0.0053 (interval -0.0062 to -0.0046), median -0.0052 per scenario (0 up, 0 same, 12 down)
+      latency_ms_per_turn: mean -27.9167 (interval -669.3333 to +583.5417), median -46.5000 per scenario (6 up, 0 same, 6 down)
+  sonnet-5.5 (resampled) observed: 24 of 24 episodes scheduled scored │ 23 passed, 1 failed │ 12 independent sources, 12 scenarios │ 24 fresh, 0 reused
+  haiku-5.5: insufficient evidence │ needs within 10.0 points of the baseline │ difference -12.5 pts │ source mean -12.5 pts, at worst -90.91 (95% bound) │ interval half-width 55.16 pts │ floor with more trials: ±26.46 pts with 12 independent sources
+      observed: 24 comparable pairs of 24 scheduled │ 12 independent sources, 12 scenarios │ pairs: 0 better, 3 worse, 21 same │ sources: 0 improved on every pair, 2 harmed │ 24 fresh, 0 reused │ scope: 24 from a recorded state
+      release: abstained │ Conservative mean-loss product bound at a 5.00% error rate: 2 of 12 independent sources harmed and 0 improved on every pair, against a 10.0-point margin (p=1.0000). Approval needs no harmed source among at least 29 independent sources, or enough sources improved on every pair.
+      next: Add scenarios to reach 1162 independent sources, with 1 trial per new case. That is 2300 more episodes, about $7.06, a normal-approximation planning estimate with an 80% chance of separating the result from the threshold if the true difference is -12.5 points. The confidence interval and the release rule are stricter, and approval still needs the release rule.
+  scope: 48 of 48 episodes started from a recorded state, which shows what a version does from that state, not whether it reaches that state
+  release decision: abstained │ 'haiku-5.5': Conservative mean-loss product bound at a 5.00% error rate: 2 of 12 independent sources harmed and 0 improved on every pair, against a 10.0-point margin (p=1.0000). Approval needs no harmed source among at least 29 independent sources, or enough sources improved on every pair.
+  html: .rsim-out/report.html
+  out:  .rsim-out
+exit=3

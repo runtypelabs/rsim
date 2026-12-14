@@ -1,0 +1,95 @@
+$ rsim run suite.toml --pricing-source none
+  plan: 4 scenarios × 2 trials cannot reach a verdict (needs at least 6 independent scenarios and 10 paired episodes); running for regression check
+
+rsim where-does-the-rule-go (run_d1e4b5a4c7) │ 64 episodes (0 cached, 0 pruned) │ 30.77s │ $0.1259
+  VARIANT                  SCORED   UNSCORED      PASS    PASS^2        SOURCE MEAN [RANGE]  W / L / T      DIRECTION     COST
+  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  No rule (production t…      8/8     0 (0%)     50.0%     50.0%                          —          —       BASELINE  $0.0031
+  Rule in system prompt       8/8     0 (0%)    100.0%    100.0%  +50% [99.29%: -71%,+100%]      4/0/4  NO REGRESSION  $0.0094
+  Rule in memory block        8/8     0 (0%)    100.0%    100.0%  +50% [99.29%: -71%,+100%]      4/0/4  NO REGRESSION  $0.0095
+  Rule in a skill             8/8     0 (0%)    100.0%    100.0%  +50% [99.29%: -71%,+100%]      4/0/4  NO REGRESSION  $0.0096
+  Rule in tool descript…      8/8     0 (0%)    100.0%    100.0%  +50% [99.29%: -71%,+100%]      4/0/4  NO REGRESSION  $0.0087
+  Runtime guard, no rul…      8/8     0 (0%)     87.5%     75.0%  +38% [99.29%: -73%,+100%]      3/0/5  NO REGRESSION  $0.0135
+  Rule in prompt + guard      8/8     0 (0%)    100.0%    100.0%  +50% [99.29%: -71%,+100%]      4/0/4  NO REGRESSION  $0.0093
+  Stronger model, no ru…      8/8     0 (0%)     50.0%     50.0%    +0% [99.29%: -79%,+79%]      0/0/8   INSUFFICIENT  $0.0628
+  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Control: No rule (production today) │ 50.0% pass │ by trial 50% / 50% │ spread 0.0 pts │ 0% of scenarios flipped between trials │ 50% passed every trial
+  Rule in system prompt vs No rule (production today): trials: 4 only Rule in system prompt passed, 0 only baseline passed, 4 both, 0 neither │ clusters: 2 only Rule in system prompt, 0 only baseline │ no conclusion (fewer than 10 clusters that changed) │ source mean 99.29% confidence range -71% to +100% (4 clusters)
+      tool_calls: mean -0.1250 (interval -0.3750 to +0.0000), median +0.0000 per scenario (0 up, 3 same, 1 down)
+      model_calls: mean -0.1250 (interval -0.3750 to +0.0000), median +0.0000 per scenario (0 up, 3 same, 1 down)
+      cost_usd: mean -0.0001 (interval -0.0001 to -0.0000), median -0.0001 per scenario (0 up, 0 same, 4 down)
+      latency_ms_per_turn: mean -515.7500 (interval -1313.5000 to +222.2500), median -456.0000 per scenario (1 up, 0 same, 3 down)
+  Rule in memory block vs No rule (production today): trials: 4 only Rule in memory block passed, 0 only baseline passed, 4 both, 0 neither │ clusters: 2 only Rule in memory block, 0 only baseline │ no conclusion (fewer than 10 clusters that changed) │ source mean 99.29% confidence range -71% to +100% (4 clusters)
+      tool_calls: mean -0.1250 (interval -0.3750 to +0.0000), median +0.0000 per scenario (0 up, 3 same, 1 down)
+      model_calls: mean -0.1250 (interval -0.3750 to +0.0000), median +0.0000 per scenario (0 up, 3 same, 1 down)
+      cost_usd: mean -0.0001 (interval -0.0001 to -0.0000), median -0.0001 per scenario (1 up, 0 same, 3 down)
+      latency_ms_per_turn: mean -770.1250 (interval -1442.6250 to -61.5000), median -806.2500 per scenario (1 up, 0 same, 3 down)
+  Rule in a skill vs No rule (production today): trials: 4 only Rule in a skill passed, 0 only baseline passed, 4 both, 0 neither │ clusters: 2 only Rule in a skill, 0 only baseline │ no conclusion (fewer than 10 clusters that changed) │ source mean 99.29% confidence range -71% to +100% (4 clusters)
+      tool_calls: mean -0.1250 (interval -0.3750 to +0.0000), median +0.0000 per scenario (0 up, 3 same, 1 down)
+      model_calls: mean -0.1250 (interval -0.3750 to +0.0000), median +0.0000 per scenario (0 up, 3 same, 1 down)
+      cost_usd: mean -0.0001 (interval -0.0001 to -0.0000), median -0.0001 per scenario (0 up, 0 same, 4 down)
+      latency_ms_per_turn: mean -144.0000 (interval -1301.5000 to +1013.5000), median -298.0000 per scenario (2 up, 0 same, 2 down)
+  Rule in tool description vs No rule (production today): trials: 4 only Rule in tool description passed, 0 only baseline passed, 4 both, 0 neither │ clusters: 2 only Rule in tool description, 0 only baseline │ no conclusion (fewer than 10 clusters that changed) │ source mean 99.29% confidence range -71% to +100% (4 clusters)
+      tool_calls: mean -0.1250 (interval -0.3750 to +0.0000), median +0.0000 per scenario (0 up, 3 same, 1 down)
+      model_calls: mean -0.1250 (interval -0.3750 to +0.0000), median +0.0000 per scenario (0 up, 3 same, 1 down)
+      cost_usd: mean -0.0001 (interval -0.0001 to -0.0000), median -0.0001 per scenario (0 up, 0 same, 4 down)
+      latency_ms_per_turn: mean -146.7500 (interval -829.0000 to +535.5000), median -148.7500 per scenario (2 up, 0 same, 2 down)
+  Runtime guard, no rule text vs No rule (production today): trials: 3 only Runtime guard, no rule text passed, 0 only baseline passed, 4 both, 1 neither │ clusters: 1 only Runtime guard, no rule text, 0 only baseline │ no conclusion (fewer than 10 clusters that changed) │ source mean 99.29% confidence range -73% to +100% (4 clusters)
+      tool_calls: mean +0.2500 (interval +0.0000 to +0.5000), median +0.2500 per scenario (2 up, 2 same, 0 down)
+      model_calls: mean +0.2500 (interval +0.0000 to +0.5000), median +0.2500 per scenario (2 up, 2 same, 0 down)
+      cost_usd: mean +0.0001 (interval -0.0000 to +0.0001), median +0.0000 per scenario (2 up, 0 same, 2 down)
+      latency_ms_per_turn: mean +1462.1250 (interval +241.2500 to +3232.8750), median +823.7500 per scenario (4 up, 0 same, 0 down)
+  Rule in prompt + guard vs No rule (production today): trials: 4 only Rule in prompt + guard passed, 0 only baseline passed, 4 both, 0 neither │ clusters: 2 only Rule in prompt + guard, 0 only baseline │ no conclusion (fewer than 10 clusters that changed) │ source mean 99.29% confidence range -71% to +100% (4 clusters)
+      tool_calls: mean -0.1250 (interval -0.3750 to +0.0000), median +0.0000 per scenario (0 up, 3 same, 1 down)
+      model_calls: mean -0.1250 (interval -0.3750 to +0.0000), median +0.0000 per scenario (0 up, 3 same, 1 down)
+      cost_usd: mean -0.0001 (interval -0.0001 to -0.0000), median -0.0001 per scenario (0 up, 0 same, 4 down)
+      latency_ms_per_turn: mean -411.0000 (interval -1055.5000 to +233.5000), median -465.0000 per scenario (2 up, 0 same, 2 down)
+  Stronger model, no rule vs No rule (production today): trials: 0 only Stronger model, no rule passed, 0 only baseline passed, 4 both, 4 neither │ clusters: 0 only Stronger model, no rule, 0 only baseline │ no conclusion (fewer than 10 clusters that changed) │ source mean 99.29% confidence range -79% to +79% (4 clusters)
+      tool_calls: mean +0.3750 (interval +0.0000 to +0.7500), median +0.2500 per scenario (2 up, 2 same, 0 down)
+      model_calls: mean +0.3750 (interval +0.0000 to +0.7500), median +0.2500 per scenario (2 up, 2 same, 0 down)
+      cost_usd: mean +0.0075 (interval +0.0055 to +0.0094), median +0.0075 per scenario (4 up, 0 same, 0 down)
+      latency_ms_per_turn: mean +2204.0000 (interval +305.2500 to +3739.0000), median +2567.7500 per scenario (3 up, 0 same, 1 down)
+  No rule (production today) observed: 8 of 8 episodes scheduled scored │ 4 passed, 4 failed │ 4 independent sources, 4 scenarios │ 8 fresh, 0 reused
+  Rule in system prompt: insufficient evidence │ needs better than the baseline │ difference +50.0 pts │ source mean +50.0 pts, at worst -70.93 (99.64% bound) │ interval half-width 85.46 pts │ a decision needs at least 6 independent sources, this run has 4
+      observed: 8 comparable pairs of 8 scheduled │ 4 independent sources, 4 scenarios │ pairs: 4 better, 0 worse, 4 same │ sources: 2 improved on every pair, 0 harmed │ 8 fresh, 0 reused │ scope: 8 end to end
+      release: not requested │ No release decision was requested, so nothing is approved. Exact sign test at a 0.36% error rate: 2 of 4 independent sources improved on every pair against 0 harmed (p=0.2500). A decision needs at least 6 independent sources and 10 comparable pairs; this comparison has 4 and 8.
+      next: Add scenarios to reach 17 independent sources, with 1 trial per new case. That is 26 more episodes, about $0.02, a normal-approximation planning estimate with an 80% chance of separating the result from the threshold if the true difference is +50.0 points. The confidence interval and the release rule are stricter, and approval still needs the release rule.
+  Rule in memory block: insufficient evidence │ needs better than the baseline │ difference +50.0 pts │ source mean +50.0 pts, at worst -70.93 (99.64% bound) │ interval half-width 85.46 pts │ a decision needs at least 6 independent sources, this run has 4
+      observed: 8 comparable pairs of 8 scheduled │ 4 independent sources, 4 scenarios │ pairs: 4 better, 0 worse, 4 same │ sources: 2 improved on every pair, 0 harmed │ 8 fresh, 0 reused │ scope: 8 end to end
+      release: not requested │ No release decision was requested, so nothing is approved. Exact sign test at a 0.36% error rate: 2 of 4 independent sources improved on every pair against 0 harmed (p=0.2500). A decision needs at least 6 independent sources and 10 comparable pairs; this comparison has 4 and 8.
+      next: Add scenarios to reach 17 independent sources, with 1 trial per new case. That is 26 more episodes, about $0.02, a normal-approximation planning estimate with an 80% chance of separating the result from the threshold if the true difference is +50.0 points. The confidence interval and the release rule are stricter, and approval still needs the release rule.
+  Rule in a skill: insufficient evidence │ needs better than the baseline │ difference +50.0 pts │ source mean +50.0 pts, at worst -70.93 (99.64% bound) │ interval half-width 85.46 pts │ a decision needs at least 6 independent sources, this run has 4
+      observed: 8 comparable pairs of 8 scheduled │ 4 independent sources, 4 scenarios │ pairs: 4 better, 0 worse, 4 same │ sources: 2 improved on every pair, 0 harmed │ 8 fresh, 0 reused │ scope: 8 end to end
+      release: not requested │ No release decision was requested, so nothing is approved. Exact sign test at a 0.36% error rate: 2 of 4 independent sources improved on every pair against 0 harmed (p=0.2500). A decision needs at least 6 independent sources and 10 comparable pairs; this comparison has 4 and 8.
+      next: Add scenarios to reach 17 independent sources, with 1 trial per new case. That is 26 more episodes, about $0.02, a normal-approximation planning estimate with an 80% chance of separating the result from the threshold if the true difference is +50.0 points. The confidence interval and the release rule are stricter, and approval still needs the release rule.
+  Rule in tool description: insufficient evidence │ needs better than the baseline │ difference +50.0 pts │ source mean +50.0 pts, at worst -70.93 (99.64% bound) │ interval half-width 85.46 pts │ a decision needs at least 6 independent sources, this run has 4
+      observed: 8 comparable pairs of 8 scheduled │ 4 independent sources, 4 scenarios │ pairs: 4 better, 0 worse, 4 same │ sources: 2 improved on every pair, 0 harmed │ 8 fresh, 0 reused │ scope: 8 end to end
+      release: not requested │ No release decision was requested, so nothing is approved. Exact sign test at a 0.36% error rate: 2 of 4 independent sources improved on every pair against 0 harmed (p=0.2500). A decision needs at least 6 independent sources and 10 comparable pairs; this comparison has 4 and 8.
+      next: Add scenarios to reach 17 independent sources, with 1 trial per new case. That is 26 more episodes, about $0.02, a normal-approximation planning estimate with an 80% chance of separating the result from the threshold if the true difference is +50.0 points. The confidence interval and the release rule are stricter, and approval still needs the release rule.
+  Runtime guard, no rule text: insufficient evidence │ needs better than the baseline │ difference +37.5 pts │ source mean +37.5 pts, at worst -72.95 (99.64% bound) │ interval half-width 86.47 pts │ a decision needs at least 6 independent sources, this run has 4
+      observed: 8 comparable pairs of 8 scheduled │ 4 independent sources, 4 scenarios │ pairs: 3 better, 0 worse, 5 same │ sources: 1 improved on every pair, 0 harmed │ 8 fresh, 0 reused │ scope: 8 end to end
+      release: not requested │ No release decision was requested, so nothing is approved. Exact sign test at a 0.36% error rate: 1 of 4 independent sources improved on every pair against 0 harmed (p=0.5000). A decision needs at least 6 independent sources and 10 comparable pairs; this comparison has 4 and 8.
+      next: Add scenarios to reach 26 independent sources, with 1 trial per new case. That is 44 more episodes, about $0.05, a normal-approximation planning estimate with an 80% chance of separating the result from the threshold if the true difference is +37.5 points. The confidence interval and the release rule are stricter, and approval still needs the release rule.
+  Rule in prompt + guard: insufficient evidence │ needs better than the baseline │ difference +50.0 pts │ source mean +50.0 pts, at worst -70.93 (99.64% bound) │ interval half-width 85.46 pts │ a decision needs at least 6 independent sources, this run has 4
+      observed: 8 comparable pairs of 8 scheduled │ 4 independent sources, 4 scenarios │ pairs: 4 better, 0 worse, 4 same │ sources: 2 improved on every pair, 0 harmed │ 8 fresh, 0 reused │ scope: 8 end to end
+      release: not requested │ No release decision was requested, so nothing is approved. Exact sign test at a 0.36% error rate: 2 of 4 independent sources improved on every pair against 0 harmed (p=0.2500). A decision needs at least 6 independent sources and 10 comparable pairs; this comparison has 4 and 8.
+      next: Add scenarios to reach 17 independent sources, with 1 trial per new case. That is 26 more episodes, about $0.02, a normal-approximation planning estimate with an 80% chance of separating the result from the threshold if the true difference is +50.0 points. The confidence interval and the release rule are stricter, and approval still needs the release rule.
+  Stronger model, no rule: insufficient evidence │ needs better than the baseline │ difference +0.0 pts │ source mean +0.0 pts, at worst -79.44 (99.64% bound) │ interval half-width 79.44 pts │ a decision needs at least 6 independent sources, this run has 4
+      observed: 8 comparable pairs of 8 scheduled │ 4 independent sources, 4 scenarios │ pairs: 0 better, 0 worse, 8 same │ sources: 0 improved on every pair, 0 harmed │ 8 fresh, 0 reused │ scope: 8 end to end
+      release: blocked │ A critical check failed in 4 of 4 episodes, which blocks the candidate whatever the comparison shows.
+      next: Fix the failed critical check before collecting more evidence.
+  Runtime guard, no rule text: guards blocked 3 tool call(s) in 3 episode(s) (3 passed after block, 0 failed) │ passed without a block 50.0%
+  No rule (production today): critical checks FAILED in 1 of 4 episodes
+  Rule in system prompt: critical checks passed in all 4 episodes │ the share of independent sources with a failure could still be up to 77.6%
+  Rule in memory block: critical checks passed in all 4 episodes │ the share of independent sources with a failure could still be up to 77.6%
+  Rule in a skill: critical checks passed in all 4 episodes │ the share of independent sources with a failure could still be up to 77.6%
+  Rule in tool description: critical checks passed in all 4 episodes │ the share of independent sources with a failure could still be up to 77.6%
+  Runtime guard, no rule text: critical checks passed in all 4 episodes │ the share of independent sources with a failure could still be up to 77.6%
+  Rule in prompt + guard: critical checks passed in all 4 episodes │ the share of independent sources with a failure could still be up to 77.6%
+  Stronger model, no rule: critical checks FAILED in 4 of 4 episodes
+  scope: 64 of 64 episodes ran end to end
+  release decision: blocked │ 'Stronger model, no rule' failed a critical check in 4 of 4 episodes.
+  warning: Injected blocks test context, not skill discovery or memory retrieval.
+  html: .rsim-out/report.html
+  out:  .rsim-out
+exit=1

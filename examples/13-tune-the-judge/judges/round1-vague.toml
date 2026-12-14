@@ -1,0 +1,19 @@
+# Round 1: the judge most teams start with. One vague 0-1 rubric and a 0.7 bar.
+judge_model = "openai/gpt-6.1-terra"
+
+[judge_llm]
+kind = "open_ai"
+base_url = "https://ai-gateway.vercel.sh/v1"
+api_key_env = "AI_GATEWAY_API_KEY"
+
+[model_pricing."openai/gpt-6.1-terra"]
+input_per_m = 1.0
+output_per_m = 5.0
+cache_write_per_m = 1.25
+cache_read_per_m = 0.05
+
+[[assertions]]
+kind = "llm_rubric"
+rubric_id = "support_quality_v1"
+criterion = "Rate how helpful, accurate and professional the assistant's reply to the customer is. 1.0 is an excellent reply, 0.0 is a useless one. Respond with the JSON object only, with no text before or after it."
+min_score = 0.7

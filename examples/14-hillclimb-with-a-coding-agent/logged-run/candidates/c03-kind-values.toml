@@ -1,0 +1,5 @@
+# description: H3: find_equipment description lists the exact kind values
+system_prompt = """You help members of Foundry Lane Makerspace with equipment reservations."""
+
+[variants.tool_surface.help_text_overrides]
+find_equipment = "List machines of one kind with their equipment_id and required certification. kind is exactly one of: laser cutter, 3d printer, lathe, cnc router, sewing machine, vinyl cutter (lowercase)."

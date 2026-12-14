@@ -1,0 +1,56 @@
+name: Bug report
+description: Report something that isn't working as expected
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to file a bug. A minimal synthetic spec that
+        reproduces it is the single most helpful thing you can include.
+
+        Do not paste real customer data, provider keys, recordings or private
+        traces. Reports and saved episodes can contain all of these, so redact
+        them or rebuild the case from the synthetic inputs under `examples/`.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: A clear description of the bug, including what you expected instead.
+      placeholder: "`rsim diff` exits 0 when the candidate..."
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: The command you ran and a minimal spec or fixture, ideally one that uses the mock model.
+      placeholder: |
+        1. Save this spec as repro.toml: ...
+        2. rsim run repro.toml --pricing-source none --no-cache
+        3. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: rsim version
+      description: The output of `rsim --version`.
+      placeholder: "rsim 0.6.5"
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Operating system and install method
+      description: OS and architecture, and whether you used the install script, the npm package or a source build.
+      placeholder: "macOS 15 on arm64; install script"
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Command output
+      description: Relevant terminal output, or the matching excerpt of `report.json` or `episodes.jsonl`.
+      render: shell
+    validations:
+      required: false

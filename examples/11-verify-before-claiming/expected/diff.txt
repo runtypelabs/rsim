@@ -1,0 +1,20 @@
+# `rsim diff .rsim-out .rsim-out --baseline-variant nano_default --candidate-variant nano_verify` (long lines cut)
+diff nano_default (.rsim-out) vs nano_verify (.rsim-out):
+  34.7% -> 100.0% (delta +65.3%, pairs=72, W/L/T=47/0/25)
+  decision met │ needs better than the baseline │ difference +65.3 pts │ source mean +65.3 pts, at worst +26.82 (99.17% bound) │ interval half-width 36.59 pts │ floor with more trials: ±20.42 pts with 24 independent sources
+      observed: 72 comparable pairs of 72 scheduled │ 24 independent sources, 24 scenarios │ pairs: 47 better, 0 worse, 25 same │ sources: 13 improved on every pair, 0 harmed │ 72 fresh, 0 reused │ scope: 72 end to end
+      release decision: approved │ Exact sign test at a 0.83% error rate: 13 of 24 independent sources improved on every pair against 0 harmed (p=0.0001).
+  nano_verify: critical checks passed in all 36 episodes │ the share of independent sources with a failure could still be up to 22.1%
+  trials only the candidate passed: ch01_tool_agrees#0, ch01_tool_agrees#1, ch01_tool_agrees#2, ch02_tool_agrees#0, ch02_tool_agrees#1, ch02_tool_agrees#2, ch03_tool_mismatch#0, ch03_tool_mismatch#1, ch03_tool_mismatch#2, ch04_tool_mismatch
+# exit code: 0
+
+# `rsim diff .rsim-out .rsim-out --baseline-variant haiku_default --candidate-variant haiku_verify --margin 0.05` (long lines cut)
+diff haiku_default (.rsim-out) vs haiku_verify (.rsim-out):
+  93.1% -> 100.0% (delta +6.9%, pairs=72, W/L/T=5/0/67)
+  insufficient evidence │ needs within 5.0 points of the baseline │ difference +6.9 pts │ source mean +6.9 pts, at worst -13.49 (98.33% bound) │ interval half-width 20.00 pts │ floor with more trials: ±18.08 pts with 24 independent sources
+      observed: 72 comparable pairs of 72 scheduled │ 24 independent sources, 24 scenarios │ pairs: 5 better, 0 worse, 67 same │ sources: 0 improved on every pair, 0 harmed │ 72 fresh, 0 reused │ scope: 72 end to end
+      release decision: abstained │ Conservative mean-loss product bound at a 1.67% error rate: 0 of 24 independent sources harmed and 0 improved on every pair, against a 5.0-point margin (p=0.2920). Approval needs no harmed source among at
+      next: Add scenarios to reach 234 independent sources, with 1 trial per new case. That is 420 more episodes, about $0.29, a normal-approximation planning estimate with an 80% chance of separating the result from the threshold if there 
+  haiku_verify: critical checks passed in all 36 episodes │ the share of independent sources with a failure could still be up to 22.1%
+  trials only the candidate passed: ch01_tool_agrees#1, ch01_tool_agrees#2, ch09_tool_agrees#1, ch09_tool_agrees#2, ch19_tool_mismatch#2
+# exit code: 3

@@ -1,0 +1,9 @@
+diff agent (out-main) vs agent (out-compact):
+  100.0% -> 76.1% (delta -23.9%, pairs=88, W/L/T=0/21/67)
+  regression │ needs within 5.0 points of the baseline │ difference -23.9 pts │ source mean -23.9 pts, at best -8.64 (95% bound) │ interval half-width 28.08 pts │ floor with more trials: ±8.04 pts with 44 independent sources
+      observed: 88 comparable pairs of 88 scheduled │ 44 independent sources, 44 scenarios │ pairs: 0 better, 21 worse, 67 same │ sources: 0 improved on every pair, 11 harmed │ 88 fresh, 0 reused │ scope: 88 end to end
+      release decision: blocked │ A critical check failed in 21 of 50 episodes, which blocks the candidate whatever the comparison shows.
+  agent: critical checks FAILED in 21 of 50 episodes
+  critical failures: conflict_camera#0, conflict_camera#1, conflict_camera_edge#0, conflict_camera_edge#1, conflict_camera_overlap#0, conflict_camera_overlap#1, conflict_mic#0, conflict_mic#1, conflict_mic_overlap#0, conflict_new_year#0, conflict_new_year#1, conflict_projector_3#0, conflict_projector_3#1, conflict_projector_overlap#0, conflict_projector_overlap#1, conflict_small_tent#0, conflict_small_tent#1, conflict_tent#0, conflict_tent#1, conflict_tent_overlap#0, conflict_tent_overlap#1
+  trials only the baseline passed: conflict_camera#0, conflict_camera#1, conflict_camera_edge#0, conflict_camera_edge#1, conflict_camera_overlap#0, conflict_camera_overlap#1, conflict_mic#0, conflict_mic#1, conflict_mic_overlap#0, conflict_new_year#0, conflict_new_year#1, conflict_projector_3#0, conflict_projector_3#1, conflict_projector_overlap#0, conflict_projector_overlap#1, conflict_small_tent#0, conflict_small_tent#1, conflict_tent#0, conflict_tent#1, conflict_tent_overlap#0, conflict_tent_overlap#1
+exit=1

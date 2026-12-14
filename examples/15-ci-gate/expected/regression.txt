@@ -1,0 +1,13 @@
+$ ./gate.sh prompts/agent.md candidates/skip-policy-under-50.md
+pre-flight: 64 fresh episodes, 64 reused from cache, estimated fresh spend unknown (no cached trials of these cases to price from yet) (cap $0.50)
+rsim exit 1, release.status=blocked (baseline 96%, candidate 56%)
+reason: 'Candidate (this change)' failed a critical check in 13 of 30 episodes.
+GATE BLOCKED: regression or critical check failure. Do not merge.
+  failed: change_pp_3101: actual="PP-3101:40.00" expected="PP-3101:34.00"
+  failed: change_pp_3112: actual="none" expected="PP-3112:74.00"
+  failed: old_pp_3110: actual="PP-3110:28.00" expected="none"
+  failed: change_pp_3103: actual="PP-3103:48.50" expected="PP-3103:42.50"
+  failed: change_pp_3111: actual="PP-3111:22.00" expected="PP-3111:16.00"
+  ... 28 failed episodes in all; see .gate/failed.txt
+exit 1
+cost $0.0298, wall 35 s

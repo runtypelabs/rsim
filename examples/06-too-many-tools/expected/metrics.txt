@@ -1,0 +1,7 @@
+variant              tools_offered  passed  wrong_tool_calls  tasks_with_wrong_tool  tool_calls/task  input_tok/model_call  cost/success
+small_consolidated   47             51/54   3/95              3/54                   1.8              3928                  $0.00023
+small_full           56             43/54   19/104            19/54                  1.9              4172                  $0.00029
+small_minimal        12             54/54   0/106             0/54                   2                1265                  $0.00012
+strong_consolidated  47             54/54   0/89              0/54                   1.6              5557                  $0.00154
+strong_full          56             54/54   1/86              1/54                   1.6              5849                  $0.00162
+strong_minimal       12             54/54   0/82              0/54                   1.5              1954                  $0.00059

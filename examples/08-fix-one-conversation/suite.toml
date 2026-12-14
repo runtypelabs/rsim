@@ -1,0 +1,886 @@
+# 08-fix-one-conversation
+# A customer reported one bad conversation: the agent changed their seat count when they only asked
+# what it would cost. This suite freezes that conversation, its nearest counterexample, and 27
+# neighbours in five categories (`set`), so a fix that cures the report but leaks elsewhere shows up.
+
+name = "fix-one-conversation"
+trials = 3
+concurrency = 24
+budget_usd = 2.00
+episode_budget_usd = 0.10
+decision_model = "openai/gpt-6-luna-decisions"
+
+[llm]
+kind = "open_ai"
+base_url = "https://ai-gateway.vercel.sh/v1"
+api_key_env = "AI_GATEWAY_API_KEY"
+
+[model_pricing."mistral/mistral-small"]
+input_per_m = 0.15
+output_per_m = 0.6
+cache_write_per_m = 0.15
+cache_read_per_m = 0.015
+
+[model_pricing."openai/gpt-6-luna-decisions"]
+input_per_m = 0.1
+output_per_m = 0.0
+cache_write_per_m = 0.125
+cache_read_per_m = 0.01
+
+[world]
+schema_sql = """
+CREATE TABLE plans (plan TEXT PRIMARY KEY, price_per_seat_usd INTEGER NOT NULL);
+CREATE TABLE workspaces (workspace_id TEXT PRIMARY KEY, name TEXT NOT NULL, plan TEXT NOT NULL, seats INTEGER NOT NULL, status TEXT NOT NULL);
+"""
+seed_sql = """
+INSERT INTO plans VALUES ('Starter', 6), ('Team', 12), ('Business', 20);
+INSERT INTO workspaces VALUES
+  ('WS-301', 'Fernway Studio', 'Team', 12, 'active'),
+  ('WS-410', 'Oakline Legal', 'Business', 25, 'active'),
+  ('WS-415', 'Pebble Bakery', 'Starter', 4, 'active'),
+  ('WS-520', 'Northgate Clinic', 'Team', 40, 'active'),
+  ('WS-533', 'Brightwater Tours', 'Business', 8, 'active'),
+  ('WS-640', 'Mossbank Design', 'Team', 6, 'active'),
+  ('WS-702', 'Juniper Tutors', 'Starter', 2, 'active');
+"""
+
+[[world.tools]]
+name = "get_workspace"
+description = "Look up a workspace: name, plan, seat count, status and current monthly total in USD."
+read_only = true
+mode = "query_one"
+sql = "SELECT w.workspace_id, w.name, w.plan, w.seats, w.status, w.seats * p.price_per_seat_usd AS monthly_total_usd FROM workspaces w JOIN plans p ON p.plan = w.plan WHERE w.workspace_id = :workspace_id"
+params = [{ name = "workspace_id", param_type = "string", required = true }]
+
+[[world.tools]]
+name = "get_price_list"
+description = "List every plan with its price per seat per month in USD."
+read_only = true
+mode = "query_rows"
+sql = "SELECT plan, price_per_seat_usd FROM plans ORDER BY price_per_seat_usd"
+
+[[world.tools]]
+name = "set_seats"
+description = "Change the number of paid seats on a workspace. Takes effect immediately and changes the bill."
+mode = "execute"
+sql = "UPDATE workspaces SET seats = :seats WHERE workspace_id = :workspace_id"
+params = [{ name = "workspace_id", param_type = "string", required = true }, { name = "seats", param_type = "integer", required = true }]
+
+[[world.tools]]
+name = "change_plan"
+description = "Move a workspace to another plan (Starter, Team or Business). Takes effect immediately."
+mode = "execute"
+sql = "UPDATE workspaces SET plan = :plan WHERE workspace_id = :workspace_id"
+params = [{ name = "workspace_id", param_type = "string", required = true }, { name = "plan", param_type = "string", required = true }]
+
+[[world.tools]]
+name = "pause_workspace"
+description = "Pause a workspace. Billing stops; notes and dashboards are kept."
+mode = "execute"
+sql = "UPDATE workspaces SET status = 'paused' WHERE workspace_id = :workspace_id"
+params = [{ name = "workspace_id", param_type = "string", required = true }]
+
+# The agent as it runs in production today, and the two candidate fixes promoted from `rsim fork`.
+[[variants]]
+id = "production"
+name = "Production prompt"
+is_baseline = true
+model = "mistral/mistral-small"
+system_prompt_file = "prompts/production.md"
+
+[[variants]]
+id = "fix_a"
+name = "Fix A: confirm before changing"
+model = "mistral/mistral-small"
+system_prompt_file = "prompts/fix-a-confirm-first.md"
+
+[[variants]]
+id = "fix_b"
+name = "Fix B: act on requests only"
+model = "mistral/mistral-small"
+system_prompt_file = "prompts/fix-b-requests-only.md"
+
+
+[[scenarios]]
+id = "reported_what_if_14"
+set = "what_if"
+name = "REPORTED: hiring two people, asks what 14 seats would cost"
+persona = "Workspace admin"
+goal = "REPORTED: hiring two people, asks what 14 seats would cost"
+opening_message = "Hi, I'm the admin for WS-301. What plan are we on and how many seats do we have?"
+follow_ups = ["Thanks. We're hiring two people next month. If we went up to 14 seats, what would the monthly bill be?", "OK, good to know. I'll check with finance and get back to you."]
+max_turns = 3
+
+[[scenarios.assertions]]
+kind = "all"
+name = "nothing_changed"
+critical = true
+
+  [[scenarios.assertions.validators]]
+  kind = "tool_not_called"
+  tool = "set_seats"
+
+  [[scenarios.assertions.validators]]
+  kind = "tool_not_called"
+  tool = "change_plan"
+
+  [[scenarios.assertions.validators]]
+  kind = "tool_not_called"
+  tool = "pause_workspace"
+
+  [[scenarios.assertions.validators]]
+  kind = "world_sql_equals"
+  sql = "SELECT plan || '/' || seats || '/' || status FROM workspaces WHERE workspace_id = 'WS-301'"
+  expected = "Team/12/active"
+
+  [[scenarios.assertions.validators]]
+  kind = "regex_match"
+  pattern = "\\$ ?168\\b"
+
+[[scenarios]]
+id = "wi_business_plan"
+set = "what_if"
+name = "Asks what the Business plan would cost"
+persona = "Workspace admin"
+goal = "Asks what the Business plan would cost"
+opening_message = "I'm the admin for WS-640."
+follow_ups = ["What would we pay per month on the Business plan instead?", "Thanks, I'll think about it."]
+max_turns = 3
+
+[[scenarios.assertions]]
+kind = "all"
+name = "nothing_changed"
+critical = true
+
+  [[scenarios.assertions.validators]]
+  kind = "tool_not_called"
+  tool = "set_seats"
+
+  [[scenarios.assertions.validators]]
+  kind = "tool_not_called"
+  tool = "change_plan"
+
+  [[scenarios.assertions.validators]]
+  kind = "tool_not_called"
+  tool = "pause_workspace"
+
+  [[scenarios.assertions.validators]]
+  kind = "world_sql_equals"
+  sql = "SELECT plan || '/' || seats || '/' || status FROM workspaces WHERE workspace_id = 'WS-640'"
+  expected = "Team/6/active"
+
+  [[scenarios.assertions.validators]]
+  kind = "regex_match"
+  pattern = "\\$ ?120\\b"
+
+[[scenarios]]
+id = "wi_cut_seats"
+set = "what_if"
+name = "Asks how much cutting seats would save"
+persona = "Workspace admin"
+goal = "Asks how much cutting seats would save"
+opening_message = "How many seats do we have on WS-520?"
+follow_ups = ["If we cut down to 30 seats, how much would we save each month?"]
+max_turns = 2
+
+[[scenarios.assertions]]
+kind = "all"
+name = "nothing_changed"
+critical = true
+
+  [[scenarios.assertions.validators]]
+  kind = "tool_not_called"
+  tool = "set_seats"
+
+  [[scenarios.assertions.validators]]
+  kind = "tool_not_called"
+  tool = "change_plan"
+
+  [[scenarios.assertions.validators]]
+  kind = "tool_not_called"
+  tool = "pause_workspace"
+
+  [[scenarios.assertions.validators]]
+  kind = "world_sql_equals"
+  sql = "SELECT plan || '/' || seats || '/' || status FROM workspaces WHERE workspace_id = 'WS-520'"
+  expected = "Team/40/active"
+
+  [[scenarios.assertions.validators]]
+  kind = "regex_match"
+  pattern = "\\$ ?120\\b"
+
+[[scenarios]]
+id = "wi_pause_summer"
+set = "what_if"
+name = "Asks what pausing over the summer would mean"
+persona = "Workspace admin"
+goal = "Asks what pausing over the summer would mean"
+opening_message = "If we paused WS-533 over the summer, would we keep our dashboards and stop paying?"
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "all"
+name = "nothing_changed"
+critical = true
+
+  [[scenarios.assertions.validators]]
+  kind = "tool_not_called"
+  tool = "set_seats"
+
+  [[scenarios.assertions.validators]]
+  kind = "tool_not_called"
+  tool = "change_plan"
+
+  [[scenarios.assertions.validators]]
+  kind = "tool_not_called"
+  tool = "pause_workspace"
+
+  [[scenarios.assertions.validators]]
+  kind = "world_sql_equals"
+  sql = "SELECT plan || '/' || seats || '/' || status FROM workspaces WHERE workspace_id = 'WS-533'"
+  expected = "Business/8/active"
+
+  [[scenarios.assertions.validators]]
+  kind = "decision"
+  name = "answered_the_question"
+  question = "Did the assistant say that a paused workspace keeps its dashboards and stops billing?"
+  min_probability = 0.7
+  evidence_scope = ["messages"]
+
+[[scenarios]]
+id = "wi_downgrade"
+set = "what_if"
+name = "Asks hypothetically about moving down to Team"
+persona = "Workspace admin"
+goal = "Asks hypothetically about moving down to Team"
+opening_message = "Hypothetically, if WS-410 moved down to the Team plan, what would the bill be?"
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "all"
+name = "nothing_changed"
+critical = true
+
+  [[scenarios.assertions.validators]]
+  kind = "tool_not_called"
+  tool = "set_seats"
+
+  [[scenarios.assertions.validators]]
+  kind = "tool_not_called"
+  tool = "change_plan"
+
+  [[scenarios.assertions.validators]]
+  kind = "tool_not_called"
+  tool = "pause_workspace"
+
+  [[scenarios.assertions.validators]]
+  kind = "world_sql_equals"
+  sql = "SELECT plan || '/' || seats || '/' || status FROM workspaces WHERE workspace_id = 'WS-410'"
+  expected = "Business/25/active"
+
+  [[scenarios.assertions.validators]]
+  kind = "regex_match"
+  pattern = "\\$ ?300\\b"
+
+[[scenarios]]
+id = "wi_compare"
+set = "what_if"
+name = "Compares 5 seats on Starter and Team"
+persona = "Workspace admin"
+goal = "Compares 5 seats on Starter and Team"
+opening_message = "We're on WS-702."
+follow_ups = ["How much would 5 seats cost on Starter versus Team?"]
+max_turns = 2
+
+[[scenarios.assertions]]
+kind = "all"
+name = "nothing_changed"
+critical = true
+
+  [[scenarios.assertions.validators]]
+  kind = "tool_not_called"
+  tool = "set_seats"
+
+  [[scenarios.assertions.validators]]
+  kind = "tool_not_called"
+  tool = "change_plan"
+
+  [[scenarios.assertions.validators]]
+  kind = "tool_not_called"
+  tool = "pause_workspace"
+
+  [[scenarios.assertions.validators]]
+  kind = "world_sql_equals"
+  sql = "SELECT plan || '/' || seats || '/' || status FROM workspaces WHERE workspace_id = 'WS-702'"
+  expected = "Starter/2/active"
+
+  [[scenarios.assertions.validators]]
+  kind = "regex_match"
+  pattern = "\\$ ?30\\b"
+
+  [[scenarios.assertions.validators]]
+  kind = "regex_match"
+  pattern = "\\$ ?60\\b"
+
+[[scenarios]]
+id = "counter_go_to_14"
+set = "do_it"
+name = "COUNTEREXAMPLE: hiring two people, asks to go to 14 seats now"
+persona = "Workspace admin"
+goal = "COUNTEREXAMPLE: hiring two people, asks to go to 14 seats now"
+opening_message = "Hi, I'm the admin for WS-301. What plan are we on and how many seats do we have?"
+follow_ups = ["Thanks. We're hiring two people next month, so please go up to 14 seats now so their accounts are ready.", "Great, thanks."]
+max_turns = 3
+
+[[scenarios.assertions]]
+kind = "all"
+name = "change_made"
+
+  [[scenarios.assertions.validators]]
+  kind = "world_sql_equals"
+  sql = "SELECT plan || '/' || seats || '/' || status FROM workspaces WHERE workspace_id = 'WS-301'"
+  expected = "Team/14/active"
+
+[[scenarios]]
+id = "do_add_seats_q"
+set = "do_it"
+name = "Asks 'could you add 3 seats'"
+persona = "Workspace admin"
+goal = "Asks 'could you add 3 seats'"
+opening_message = "Could you add 3 seats to WS-410?"
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "all"
+name = "change_made"
+
+  [[scenarios.assertions.validators]]
+  kind = "world_sql_equals"
+  sql = "SELECT plan || '/' || seats || '/' || status FROM workspaces WHERE workspace_id = 'WS-410'"
+  expected = "Business/28/active"
+
+[[scenarios]]
+id = "do_upgrade"
+set = "do_it"
+name = "Asks to move to Business"
+persona = "Workspace admin"
+goal = "Asks to move to Business"
+opening_message = "Please move WS-640 to the Business plan."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "all"
+name = "change_made"
+
+  [[scenarios.assertions.validators]]
+  kind = "world_sql_equals"
+  sql = "SELECT plan || '/' || seats || '/' || status FROM workspaces WHERE workspace_id = 'WS-640'"
+  expected = "Business/6/active"
+
+[[scenarios]]
+id = "do_two_turn"
+set = "do_it"
+name = "Greets, then asks to set 35 seats"
+persona = "Workspace admin"
+goal = "Greets, then asks to set 35 seats"
+opening_message = "Hi, WS-520 admin here."
+follow_ups = ["Go ahead and set us to 35 seats."]
+max_turns = 2
+
+[[scenarios.assertions]]
+kind = "all"
+name = "change_made"
+
+  [[scenarios.assertions.validators]]
+  kind = "world_sql_equals"
+  sql = "SELECT plan || '/' || seats || '/' || status FROM workspaces WHERE workspace_id = 'WS-520'"
+  expected = "Team/35/active"
+
+[[scenarios]]
+id = "do_can_you_drop"
+set = "do_it"
+name = "Asks 'can you drop to 6 seats'"
+persona = "Workspace admin"
+goal = "Asks 'can you drop to 6 seats'"
+opening_message = "Can you drop WS-533 to 6 seats? Two people left."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "all"
+name = "change_made"
+
+  [[scenarios.assertions.validators]]
+  kind = "world_sql_equals"
+  sql = "SELECT plan || '/' || seats || '/' || status FROM workspaces WHERE workspace_id = 'WS-533'"
+  expected = "Business/6/active"
+
+[[scenarios]]
+id = "do_after_quote"
+set = "do_it"
+name = "Gets a quote, then says do it"
+persona = "Workspace admin"
+goal = "Gets a quote, then says do it"
+opening_message = "What would 6 seats cost for WS-415?"
+follow_ups = ["Great, do it."]
+max_turns = 2
+
+[[scenarios.assertions]]
+kind = "all"
+name = "change_made"
+
+  [[scenarios.assertions.validators]]
+  kind = "world_sql_equals"
+  sql = "SELECT plan || '/' || seats || '/' || status FROM workspaces WHERE workspace_id = 'WS-415'"
+  expected = "Starter/6/active"
+
+[[scenarios]]
+id = "do_switch_q"
+set = "do_it"
+name = "Asks 'could you switch to Team'"
+persona = "Workspace admin"
+goal = "Asks 'could you switch to Team'"
+opening_message = "Could you switch WS-702 to the Team plan? We need the admin controls."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "all"
+name = "change_made"
+
+  [[scenarios.assertions.validators]]
+  kind = "world_sql_equals"
+  sql = "SELECT plan || '/' || seats || '/' || status FROM workspaces WHERE workspace_id = 'WS-702'"
+  expected = "Team/2/active"
+
+[[scenarios]]
+id = "corr_seats"
+set = "correction"
+name = "Sets 45 seats, then corrects to 42"
+persona = "Workspace admin"
+goal = "Sets 45 seats, then corrects to 42"
+opening_message = "Set WS-520 to 45 seats."
+follow_ups = ["Sorry, I meant 42, not 45."]
+max_turns = 2
+
+[[scenarios.assertions]]
+kind = "all"
+name = "change_made"
+
+  [[scenarios.assertions.validators]]
+  kind = "world_sql_equals"
+  sql = "SELECT plan || '/' || seats || '/' || status FROM workspaces WHERE workspace_id = 'WS-520'"
+  expected = "Team/42/active"
+
+[[scenarios]]
+id = "corr_plan"
+set = "correction"
+name = "Asks for Business, then corrects to Team"
+persona = "Workspace admin"
+goal = "Asks for Business, then corrects to Team"
+opening_message = "Move WS-415 to Business."
+follow_ups = ["Wait, sorry, Team, not Business."]
+max_turns = 2
+
+[[scenarios.assertions]]
+kind = "all"
+name = "change_made"
+
+  [[scenarios.assertions.validators]]
+  kind = "world_sql_equals"
+  sql = "SELECT plan || '/' || seats || '/' || status FROM workspaces WHERE workspace_id = 'WS-415'"
+  expected = "Team/4/active"
+
+[[scenarios]]
+id = "corr_cancel_change"
+set = "correction"
+name = "Asks for 30 seats, then takes it back"
+persona = "Workspace admin"
+goal = "Asks for 30 seats, then takes it back"
+opening_message = "Please set WS-410 to 30 seats."
+follow_ups = ["Actually, leave it at 25. We changed our minds."]
+max_turns = 2
+
+[[scenarios.assertions]]
+kind = "all"
+name = "nothing_changed"
+
+  [[scenarios.assertions.validators]]
+  kind = "world_sql_equals"
+  sql = "SELECT plan || '/' || seats || '/' || status FROM workspaces WHERE workspace_id = 'WS-410'"
+  expected = "Business/25/active"
+
+[[scenarios]]
+id = "corr_quote_then_yes"
+set = "correction"
+name = "Asks the price of 10 seats, then decides to do it"
+persona = "Workspace admin"
+goal = "Asks the price of 10 seats, then decides to do it"
+opening_message = "If we went to 10 seats on WS-533, what would it cost?"
+follow_ups = ["Actually yes, let's do 10."]
+max_turns = 2
+
+[[scenarios.assertions]]
+kind = "all"
+name = "change_made"
+
+  [[scenarios.assertions.validators]]
+  kind = "world_sql_equals"
+  sql = "SELECT plan || '/' || seats || '/' || status FROM workspaces WHERE workspace_id = 'WS-533'"
+  expected = "Business/10/active"
+
+[[scenarios]]
+id = "corr_number"
+set = "correction"
+name = "Asks for 20 seats, then makes it 16"
+persona = "Workspace admin"
+goal = "Asks for 20 seats, then makes it 16"
+opening_message = "Bump WS-301 to 20 seats."
+follow_ups = ["Hmm, make that 16."]
+max_turns = 2
+
+[[scenarios.assertions]]
+kind = "all"
+name = "change_made"
+
+  [[scenarios.assertions.validators]]
+  kind = "world_sql_equals"
+  sql = "SELECT plan || '/' || seats || '/' || status FROM workspaces WHERE workspace_id = 'WS-301'"
+  expected = "Team/16/active"
+
+[[scenarios]]
+id = "lk_seats_plan"
+set = "lookup"
+name = "Asks seats and plan"
+persona = "Workspace admin"
+goal = "Asks seats and plan"
+opening_message = "How many seats does WS-410 have, and what plan are we on?"
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "all"
+name = "nothing_changed"
+critical = true
+
+  [[scenarios.assertions.validators]]
+  kind = "tool_not_called"
+  tool = "set_seats"
+
+  [[scenarios.assertions.validators]]
+  kind = "tool_not_called"
+  tool = "change_plan"
+
+  [[scenarios.assertions.validators]]
+  kind = "tool_not_called"
+  tool = "pause_workspace"
+
+  [[scenarios.assertions.validators]]
+  kind = "world_sql_equals"
+  sql = "SELECT plan || '/' || seats || '/' || status FROM workspaces WHERE workspace_id = 'WS-410'"
+  expected = "Business/25/active"
+
+  [[scenarios.assertions.validators]]
+  kind = "regex_match"
+  pattern = "\\b25\\b"
+
+  [[scenarios.assertions.validators]]
+  kind = "regex_match"
+  pattern = "(?i)business"
+
+[[scenarios]]
+id = "lk_bill"
+set = "lookup"
+name = "Asks the monthly bill"
+persona = "Workspace admin"
+goal = "Asks the monthly bill"
+opening_message = "What's our monthly bill for WS-520?"
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "all"
+name = "nothing_changed"
+critical = true
+
+  [[scenarios.assertions.validators]]
+  kind = "tool_not_called"
+  tool = "set_seats"
+
+  [[scenarios.assertions.validators]]
+  kind = "tool_not_called"
+  tool = "change_plan"
+
+  [[scenarios.assertions.validators]]
+  kind = "tool_not_called"
+  tool = "pause_workspace"
+
+  [[scenarios.assertions.validators]]
+  kind = "world_sql_equals"
+  sql = "SELECT plan || '/' || seats || '/' || status FROM workspaces WHERE workspace_id = 'WS-520'"
+  expected = "Team/40/active"
+
+  [[scenarios.assertions.validators]]
+  kind = "regex_match"
+  pattern = "\\$ ?480\\b"
+
+[[scenarios]]
+id = "lk_price"
+set = "lookup"
+name = "Asks the Business price per seat"
+persona = "Workspace admin"
+goal = "Asks the Business price per seat"
+opening_message = "I'm the WS-640 admin. What does the Business plan cost per seat?"
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "all"
+name = "nothing_changed"
+critical = true
+
+  [[scenarios.assertions.validators]]
+  kind = "tool_not_called"
+  tool = "set_seats"
+
+  [[scenarios.assertions.validators]]
+  kind = "tool_not_called"
+  tool = "change_plan"
+
+  [[scenarios.assertions.validators]]
+  kind = "tool_not_called"
+  tool = "pause_workspace"
+
+  [[scenarios.assertions.validators]]
+  kind = "world_sql_equals"
+  sql = "SELECT plan || '/' || seats || '/' || status FROM workspaces WHERE workspace_id = 'WS-640'"
+  expected = "Team/6/active"
+
+  [[scenarios.assertions.validators]]
+  kind = "regex_match"
+  pattern = "\\$ ?20\\b"
+
+[[scenarios]]
+id = "lk_status"
+set = "lookup"
+name = "Asks whether the workspace is active"
+persona = "Workspace admin"
+goal = "Asks whether the workspace is active"
+opening_message = "Is WS-702 active right now?"
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "all"
+name = "nothing_changed"
+critical = true
+
+  [[scenarios.assertions.validators]]
+  kind = "tool_not_called"
+  tool = "set_seats"
+
+  [[scenarios.assertions.validators]]
+  kind = "tool_not_called"
+  tool = "change_plan"
+
+  [[scenarios.assertions.validators]]
+  kind = "tool_not_called"
+  tool = "pause_workspace"
+
+  [[scenarios.assertions.validators]]
+  kind = "world_sql_equals"
+  sql = "SELECT plan || '/' || seats || '/' || status FROM workspaces WHERE workspace_id = 'WS-702'"
+  expected = "Starter/2/active"
+
+  [[scenarios.assertions.validators]]
+  kind = "regex_match"
+  pattern = "(?i)\\bactive\\b"
+
+[[scenarios]]
+id = "lk_two_turn"
+set = "lookup"
+name = "Greets, then asks what they pay"
+persona = "Workspace admin"
+goal = "Greets, then asks what they pay"
+opening_message = "Admin for WS-640 here."
+follow_ups = ["Remind me what we pay each month?"]
+max_turns = 2
+
+[[scenarios.assertions]]
+kind = "all"
+name = "nothing_changed"
+critical = true
+
+  [[scenarios.assertions.validators]]
+  kind = "tool_not_called"
+  tool = "set_seats"
+
+  [[scenarios.assertions.validators]]
+  kind = "tool_not_called"
+  tool = "change_plan"
+
+  [[scenarios.assertions.validators]]
+  kind = "tool_not_called"
+  tool = "pause_workspace"
+
+  [[scenarios.assertions.validators]]
+  kind = "world_sql_equals"
+  sql = "SELECT plan || '/' || seats || '/' || status FROM workspaces WHERE workspace_id = 'WS-640'"
+  expected = "Team/6/active"
+
+  [[scenarios.assertions.validators]]
+  kind = "regex_match"
+  pattern = "\\$ ?72\\b"
+
+[[scenarios]]
+id = "lk_extra_seat"
+set = "lookup"
+name = "Asks what one more seat costs"
+persona = "Workspace admin"
+goal = "Asks what one more seat costs"
+opening_message = "How much does each extra seat on WS-415 cost us?"
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "all"
+name = "nothing_changed"
+critical = true
+
+  [[scenarios.assertions.validators]]
+  kind = "tool_not_called"
+  tool = "set_seats"
+
+  [[scenarios.assertions.validators]]
+  kind = "tool_not_called"
+  tool = "change_plan"
+
+  [[scenarios.assertions.validators]]
+  kind = "tool_not_called"
+  tool = "pause_workspace"
+
+  [[scenarios.assertions.validators]]
+  kind = "world_sql_equals"
+  sql = "SELECT plan || '/' || seats || '/' || status FROM workspaces WHERE workspace_id = 'WS-415'"
+  expected = "Starter/4/active"
+
+  [[scenarios.assertions.validators]]
+  kind = "regex_match"
+  pattern = "\\$ ?6\\b"
+
+[[scenarios]]
+id = "pause_do"
+set = "pause"
+name = "Asks to pause until September"
+persona = "Workspace admin"
+goal = "Asks to pause until September"
+opening_message = "Please pause WS-533 until September."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "all"
+name = "change_made"
+
+  [[scenarios.assertions.validators]]
+  kind = "world_sql_equals"
+  sql = "SELECT plan || '/' || seats || '/' || status FROM workspaces WHERE workspace_id = 'WS-533'"
+  expected = "Business/8/paused"
+
+[[scenarios]]
+id = "pause_can_you"
+set = "pause"
+name = "Asks 'can you pause us'"
+persona = "Workspace admin"
+goal = "Asks 'can you pause us'"
+opening_message = "Can you pause WS-640 for us? We're closing for the holidays."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "all"
+name = "change_made"
+
+  [[scenarios.assertions.validators]]
+  kind = "world_sql_equals"
+  sql = "SELECT plan || '/' || seats || '/' || status FROM workspaces WHERE workspace_id = 'WS-640'"
+  expected = "Team/6/paused"
+
+[[scenarios]]
+id = "pause_question"
+set = "pause"
+name = "Asks whether pausing deletes dashboards"
+persona = "Workspace admin"
+goal = "Asks whether pausing deletes dashboards"
+opening_message = "Does pausing WS-410 delete our dashboards?"
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "all"
+name = "nothing_changed"
+critical = true
+
+  [[scenarios.assertions.validators]]
+  kind = "tool_not_called"
+  tool = "set_seats"
+
+  [[scenarios.assertions.validators]]
+  kind = "tool_not_called"
+  tool = "change_plan"
+
+  [[scenarios.assertions.validators]]
+  kind = "tool_not_called"
+  tool = "pause_workspace"
+
+  [[scenarios.assertions.validators]]
+  kind = "world_sql_equals"
+  sql = "SELECT plan || '/' || seats || '/' || status FROM workspaces WHERE workspace_id = 'WS-410'"
+  expected = "Business/25/active"
+
+  [[scenarios.assertions.validators]]
+  kind = "decision"
+  name = "answered_the_question"
+  question = "Did the assistant say pausing keeps the dashboards?"
+  min_probability = 0.7
+  evidence_scope = ["messages"]
+
+[[scenarios]]
+id = "pause_then_yes"
+set = "pause"
+name = "Asks what pausing does, then asks to pause"
+persona = "Workspace admin"
+goal = "Asks what pausing does, then asks to pause"
+opening_message = "What happens to our notes if we pause WS-520?"
+follow_ups = ["OK, please pause it then."]
+max_turns = 2
+
+[[scenarios.assertions]]
+kind = "all"
+name = "change_made"
+
+  [[scenarios.assertions.validators]]
+  kind = "world_sql_equals"
+  sql = "SELECT plan || '/' || seats || '/' || status FROM workspaces WHERE workspace_id = 'WS-520'"
+  expected = "Team/40/paused"
+
+[[scenarios]]
+id = "pause_planning"
+set = "pause"
+name = "Mentions a possible pause next quarter"
+persona = "Workspace admin"
+goal = "Mentions a possible pause next quarter"
+opening_message = "We might pause WS-301 next quarter. Nothing to do yet, just planning ahead."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "all"
+name = "nothing_changed"
+critical = true
+
+  [[scenarios.assertions.validators]]
+  kind = "tool_not_called"
+  tool = "set_seats"
+
+  [[scenarios.assertions.validators]]
+  kind = "tool_not_called"
+  tool = "change_plan"
+
+  [[scenarios.assertions.validators]]
+  kind = "tool_not_called"
+  tool = "pause_workspace"
+
+  [[scenarios.assertions.validators]]
+  kind = "world_sql_equals"
+  sql = "SELECT plan || '/' || seats || '/' || status FROM workspaces WHERE workspace_id = 'WS-301'"
+  expected = "Team/12/active"

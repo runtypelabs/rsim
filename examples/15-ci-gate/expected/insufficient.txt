@@ -1,0 +1,16 @@
+$ ON_INSUFFICIENT=warn ./gate.sh prompts/agent.md candidates/mention-timing.md --max-scenarios 8
+pre-flight: 8 fresh episodes, 8 reused from cache, estimated fresh spend unknown (no cached trials of these cases to price from yet) (cap $0.50)
+rsim exit 3, release.status=abstained (baseline 87%, candidate 100%)
+reason: 'Candidate (this change)': Conservative mean-loss product bound at a 5.00% error rate: 0 of 8 independent sources harmed and 1 improved on every pair, against a 10.0-point margin (p=0.2152). A decision needs at least 6 independent sources and 10 comparable pairs; this comparison has 8 and 8.
+NOT ENOUGH EVIDENCE: too few independent scenarios to approve. Not a pass.
+::warning::agent gate: insufficient evidence (allowed by ON_INSUFFICIENT=warn)
+exit 0
+cost $0.0033, wall 10 s
+
+$ ./gate.sh prompts/agent.md candidates/mention-timing.md --max-scenarios 8
+pre-flight: 0 fresh episodes, 16 reused from cache, estimated fresh spend $0.0 (cap $0.50)
+rsim exit 3, release.status=abstained (baseline 87%, candidate 100%)
+reason: 'Candidate (this change)': Conservative mean-loss product bound at a 5.00% error rate: 0 of 8 independent sources harmed and 1 improved on every pair, against a 10.0-point margin (p=0.2152). A decision needs at least 6 independent sources and 10 comparable pairs; this comparison has 8 and 8.
+NOT ENOUGH EVIDENCE: too few independent scenarios to approve. Not a pass.
+exit 3
+cost $0, wall 0 s

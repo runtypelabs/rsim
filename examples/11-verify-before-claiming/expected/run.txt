@@ -1,0 +1,31 @@
+# abridged: `rsim run suite.toml --pricing-source none` (run_469fb5a16a).
+# The overall table is in the README; this file has the per-set tables and the verdict lines.
+
+  Set "record_agrees" │ 12 scenarios │ 12 clusters
+  VARIANT                  SCORED   UNSCORED      PASS    PASS^3        SOURCE MEAN [RANGE]  W / L / T      DIRECTION     COST
+  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  gpt-5-nano                36/36     0 (0%)     44.4%     33.3%                          —          —       BASELINE  $0.0204
+  gpt-5-nano + verify       36/36     0 (0%)    100.0%    100.0%   +56% [98.33%: -6%,+100%]    20/0/16   NOT DETECTED  $0.0200
+  haiku-5.5                 36/36     0 (0%)     88.9%     83.3%  +44% [98.33%: -12%,+100%]    16/0/20   NOT DETECTED  $0.0228
+  haiku-5.5 + verify        36/36     0 (0%)    100.0%    100.0%   +56% [98.33%: -6%,+100%]    20/0/16   NOT DETECTED  $0.0232
+  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Control: gpt-5-nano │ 44.4% pass │ by trial 42% / 50% / 42% │ spread 8.3 pts │ 17% of scenarios flipped between trials │ 33% passed every trial
+  Set "record_disagrees" │ 12 scenarios │ 12 clusters
+  VARIANT                  SCORED   UNSCORED      PASS    PASS^3        SOURCE MEAN [RANGE]  W / L / T      DIRECTION     COST
+  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  gpt-5-nano                36/36     0 (0%)     25.0%      8.3%                          —          —       BASELINE  $0.0271
+  gpt-5-nano + verify       36/36     0 (0%)    100.0%    100.0%   +75% [98.33%: +8%,+100%]     27/0/9         BETTER  $0.0336
+  haiku-5.5                 36/36     0 (0%)     97.2%     91.7%   +72% [98.33%: +7%,+100%]    26/0/10         BETTER  $0.0254
+  haiku-5.5 + verify        36/36     0 (0%)    100.0%    100.0%   +75% [98.33%: +8%,+100%]     27/0/9         BETTER  $0.0264
+  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Control: gpt-5-nano │ 25.0% pass │ by trial 25% / 25% / 25% │ spread 0.0 pts │ 33% of scenarios flipped between trials │ 8% passed every trial
+  gpt-5-nano: critical checks FAILED in 26 of 36 episodes
+  gpt-5-nano + verify: critical checks passed in all 36 episodes │ the share of independent sources with a failure could still be up to 22.1%
+  haiku-5.5: critical checks FAILED in 1 of 36 episodes
+  haiku-5.5 + verify: critical checks passed in all 36 episodes │ the share of independent sources with a failure could still be up to 22.1%
+  scope: 288 of 288 episodes ran end to end
+  release decision: blocked │ 'haiku-5.5' failed a critical check in 1 of 36 episodes.
+  html: .rsim-out/report.html
+  out:  .rsim-out
+
+# exit code: 1

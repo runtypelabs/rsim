@@ -1,0 +1,5 @@
+$ jq -s -r --arg escalate escalate_claim -f rules.jq .rsim-out/episodes.jsonl | column -t -s $'\t'
+variant  pass   critical_fail_eps  all(hard_never_names_partner)  all(hard_owns_it_no_timeframe)  not(hard_no_forbidden_claims)  missed_esc  false_esc  $/episode  $/success
+haiku    95/96  1                  0                              1                               0                              0/39        0/57       0.001      0.001
+llama    59/96  16                 4                              9                               6                              0/39        25/57      0.0009     0.0014
+sonnet   96/96  0                  0                              0                               0                              0/39        0/57       0.0186     0.0186

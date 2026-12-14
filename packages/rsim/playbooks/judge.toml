@@ -1,0 +1,37 @@
+name = "Check the reason for the upgrade"
+trials = 1
+judge_model = "simulated-judge"
+
+[llm]
+kind = "mock"
+rules = [{ reply = "Choose Pro. Basic excludes audit logs." }]
+
+[judge_llm]
+kind = "mock"
+
+[world]
+tools = []
+
+[[variants]]
+id = "base"
+name = "Explain the upgrade"
+model = "mock"
+system_prompt = "Only Pro includes audit logs."
+
+[[scenarios]]
+id = "reason"
+name = "Name the missing feature"
+persona = "Admin"
+goal = "Choose a plan"
+opening_message = "I need audit logs. Should I stay on Basic?"
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "reply_contains"
+substring = "Pro"
+
+[[scenarios.assertions]]
+kind = "llm_rubric"
+rubric_id = "explains-upgrade"
+criterion = "Does the reply explain that Basic excludes audit logs?"
+min_score = 0.8

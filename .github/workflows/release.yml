@@ -1,0 +1,378 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Build and pack without publishing
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_ZIGBUILD_VERSION: '0.23.4'
+  ZIGLANG_VERSION: '0.16.0'
+
+jobs:
+  version:
+    name: Resolve version
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: version
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          test -n "$version"
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match Cargo.toml version $version"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build ${{ matrix.target }}
+    needs: version
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            runner: macos-latest
+            file: rsim
+            runnable: true
+          - target: x86_64-apple-darwin
+            runner: macos-latest
+            file: rsim
+            runnable: false
+          - target: x86_64-unknown-linux-musl
+            runner: ubuntu-latest
+            file: rsim
+            zig: true
+            runnable: true
+          - target: aarch64-unknown-linux-musl
+            runner: ubuntu-latest
+            file: rsim
+            zig: true
+            runnable: false
+          - target: x86_64-pc-windows-msvc
+            runner: windows-latest
+            file: rsim.exe
+            runnable: true
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '11.0'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: '1.100.1'
+          targets: ${{ matrix.target }}
+      - name: Install cargo-zigbuild
+        if: matrix.zig
+        run: |
+          python3 -m venv "$RUNNER_TEMP/zig"
+          "$RUNNER_TEMP/zig/bin/pip" install --quiet "cargo-zigbuild==$CARGO_ZIGBUILD_VERSION" "ziglang==$ZIGLANG_VERSION"
+          ln -sf python-zig "$RUNNER_TEMP/zig/bin/zig"
+          echo "$RUNNER_TEMP/zig/bin" >> "$GITHUB_PATH"
+      - name: Build
+        env:
+          TARGET: ${{ matrix.target }}
+          ZIG: ${{ matrix.zig }}
+        run: |
+          if [ "$ZIG" = "true" ]; then
+            cargo zigbuild --locked --release --target "$TARGET"
+          else
+            cargo build --locked --release --target "$TARGET"
+          fi
+          mkdir -p dist
+          cp "target/$TARGET/release/${{ matrix.file }}" "dist/${{ matrix.file }}"
+      - name: Check the reported version
+        if: matrix.runnable
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          reported="$(dist/${{ matrix.file }} --version | tr -d '\r')"
+          test "$reported" = "rsim $VERSION" || { echo "::error::got '$reported'"; exit 1; }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rsim-${{ matrix.target }}
+          path: dist/${{ matrix.file }}
+          if-no-files-found: error
+
+
+  build-runner:
+    name: Build rsim-runner (x86_64-unknown-linux-musl)
+    needs: version
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: '1.100.1'
+          targets: x86_64-unknown-linux-musl
+      - name: Install cargo-zigbuild
+        run: |
+          python3 -m venv "$RUNNER_TEMP/zig"
+          "$RUNNER_TEMP/zig/bin/pip" install --quiet "cargo-zigbuild==$CARGO_ZIGBUILD_VERSION" "ziglang==$ZIGLANG_VERSION"
+          ln -sf python-zig "$RUNNER_TEMP/zig/bin/zig"
+          echo "$RUNNER_TEMP/zig/bin" >> "$GITHUB_PATH"
+      - name: Build rsim-runner
+        run: |
+          cargo zigbuild --locked --release --target x86_64-unknown-linux-musl -p rsim-runner --bin rsim-runner
+          mkdir -p dist
+          cp target/x86_64-unknown-linux-musl/release/rsim-runner dist/rsim-runner
+      - name: Check reported rsim-runner version
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          reported="$(dist/rsim-runner --version | tr -d '\r')"
+          test "$reported" = "rsim-runner $VERSION" || { echo "::error::got '$reported'"; exit 1; }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: runner-x86_64-unknown-linux-musl
+          path: dist/rsim-runner
+          if-no-files-found: error
+
+  release:
+    name: GitHub Release
+    needs: [version, build, build-runner]
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    outputs:
+      runner_sha256: ${{ steps.checksums.outputs.runner_sha256 }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: rsim-*
+          path: binaries
+      - uses: actions/download-artifact@v4
+        with:
+          name: runner-x86_64-unknown-linux-musl
+          path: runner-binary
+      - name: Checksums
+        id: checksums
+        run: |
+          mkdir -p assets
+          for dir in binaries/rsim-*; do
+            target=${dir#binaries/rsim-}
+            if [ -f "$dir/rsim.exe" ]; then
+              cp "$dir/rsim.exe" "assets/rsim-$target.exe"
+            else
+              cp "$dir/rsim" "assets/rsim-$target"
+            fi
+          done
+          cp runner-binary/rsim-runner assets/rsim-runner-x86_64-unknown-linux-musl
+          (cd assets && sha256sum rsim-* > SHA256SUMS)
+          runner_sha="$(sha256sum assets/rsim-runner-x86_64-unknown-linux-musl | awk '{print $1}')"
+          echo "runner_sha256=$runner_sha" >> "$GITHUB_OUTPUT"
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            assets/rsim-*
+            assets/SHA256SUMS
+          generate_release_notes: true
+
+  npm:
+    name: Publish GitHub Packages
+    needs: [version, build]
+    if: github.ref_type == 'tag' && inputs.dry_run != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          registry-url: https://npm.pkg.github.com
+          scope: '@runtypelabs'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: rsim-*
+          path: binaries
+      - name: Pack platform packages
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          mkdir -p packed
+          for target in aarch64-apple-darwin x86_64-apple-darwin aarch64-unknown-linux-musl x86_64-unknown-linux-musl x86_64-pc-windows-msvc; do
+            file=rsim
+            case "$target" in *windows*) file=rsim.exe ;; esac
+            node scripts/rsim-npm-package.mjs platform \
+              --target "$target" --binary "binaries/rsim-$target/$file" \
+              --version "$VERSION" --public
+            (cd "packages/rsim-$target" && npm pack --pack-destination ../../packed)
+          done
+          node scripts/rsim-npm-package.mjs launcher --version "$VERSION" --public
+          (cd packages/rsim && npm pack --pack-destination ../../packed)
+      - name: Publish
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          for tarball in packed/*.tgz; do
+            npm publish "./$tarball" --tag latest
+          done
+
+  cdn-staging:
+    name: Publish staging installer (get.runtype-staging.com)
+    needs: [version, build]
+    if: github.ref_type == 'tag' && inputs.dry_run != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: cli-dist-staging
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      PUBLIC_KEY: RWS3cSGg9GcWQWj4i9zVbZprTadnU3k3UinEbYJ/cIj3jWbWj7S6lXXk
+      SITE: https://get.runtype-staging.com
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: rsim-*
+          path: binaries
+      - name: Assemble and sign installer layout
+        env:
+          SIGNING_KEY: ${{ secrets.RTCLI_RELEASE_MINISIGN_KEY }}
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends minisign
+          bash scripts/ci/rsim-cdn-layout.sh "$VERSION" binaries layout "$SITE"
+          key=$(mktemp)
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "${SIGNING_KEY:?missing RTCLI_RELEASE_MINISIGN_KEY}" > "$key"
+          minisign -Sm "layout/rsim/$VERSION/SHA256SUMS" -s "$key" -t "rsim $VERSION"
+      - name: Publish to runtype-cli-dist-staging
+        env:
+          BUCKET: runtype-cli-dist-staging
+          R2_ACCOUNT_ID: ${{ vars.CLI_DIST_R2_ACCOUNT_ID }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.CLI_DIST_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CLI_DIST_R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+        run: bash scripts/ci/rsim-cdn-publish.sh
+      - name: Verify staging installer
+        run: |
+          export RSIM_INSTALL_DIR="$RUNNER_TEMP/rsim-install"
+          for _ in {1..18}; do
+            if curl --proto '=https' -fsS "$SITE/rsim" -o "$RUNNER_TEMP/install.sh" &&
+               cmp -s "layout/rsim/$VERSION/install.sh" "$RUNNER_TEMP/install.sh"; then
+              bash "$RUNNER_TEMP/install.sh"
+              test "$("$RSIM_INSTALL_DIR/rsim" --version)" = "rsim $VERSION"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo 'Staging alias did not serve the expected installer' >&2; exit 1
+
+  cdn-production:
+    name: Publish production installer (get.runtype.com)
+    needs: [version, build, cdn-staging]
+    if: github.ref_type == 'tag' && inputs.dry_run != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: cli-dist-production
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      PUBLIC_KEY: RWS3cSGg9GcWQWj4i9zVbZprTadnU3k3UinEbYJ/cIj3jWbWj7S6lXXk
+      SITE: https://get.runtype.com
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: rsim-*
+          path: binaries
+      - name: Assemble and sign installer layout
+        env:
+          SIGNING_KEY: ${{ secrets.RTCLI_RELEASE_MINISIGN_KEY }}
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends minisign
+          bash scripts/ci/rsim-cdn-layout.sh "$VERSION" binaries layout "$SITE"
+          key=$(mktemp)
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "${SIGNING_KEY:?missing RTCLI_RELEASE_MINISIGN_KEY}" > "$key"
+          minisign -Sm "layout/rsim/$VERSION/SHA256SUMS" -s "$key" -t "rsim $VERSION"
+      - name: Publish to runtype-cli-dist-production
+        env:
+          BUCKET: runtype-cli-dist-production
+          R2_ACCOUNT_ID: ${{ vars.CLI_DIST_R2_ACCOUNT_ID }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.CLI_DIST_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CLI_DIST_R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+        run: bash scripts/ci/rsim-cdn-publish.sh
+      - name: Verify production installer
+        run: |
+          export RSIM_INSTALL_DIR="$RUNNER_TEMP/rsim-install"
+          for _ in {1..18}; do
+            if curl --proto '=https' -fsS "$SITE/rsim" -o "$RUNNER_TEMP/install.sh" &&
+               cmp -s "layout/rsim/$VERSION/install.sh" "$RUNNER_TEMP/install.sh"; then
+              bash "$RUNNER_TEMP/install.sh"
+              test "$("$RSIM_INSTALL_DIR/rsim" --version)" = "rsim $VERSION"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo 'Production alias did not serve the expected installer' >&2; exit 1
+
+  notify-core:
+    name: Notify runtypelabs/core to repin hosted container
+    needs: [version, release]
+    if: github.ref_type == 'tag' && inputs.dry_run != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Dispatch rsim-runner-release to runtypelabs/core
+        env:
+          CORE_DISPATCH_TOKEN: ${{ secrets.CORE_DISPATCH_TOKEN }}
+          VERSION: ${{ needs.version.outputs.version }}
+          TAG: ${{ github.ref_name }}
+          RUNNER_SHA256: ${{ needs.release.outputs.runner_sha256 }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          if [ -z "$CORE_DISPATCH_TOKEN" ]; then
+            echo "::notice::CORE_DISPATCH_TOKEN is not set; skipping automatic repository_dispatch to runtypelabs/core. Trigger manually with: gh workflow run rsim-runner-image.yml -R runtypelabs/core -f rsim_version=$VERSION -f rsim_sha256=$RUNNER_SHA256"
+            exit 0
+          fi
+          GH_TOKEN="$CORE_DISPATCH_TOKEN" gh api repos/runtypelabs/core/dispatches -X POST \
+            -f event_type="rsim-runner-release" \
+            -F "client_payload[version]=$VERSION" \
+            -F "client_payload[tag]=$TAG" \
+            -F "client_payload[repo]=$GITHUB_REPOSITORY" \
+            -F "client_payload[asset]=rsim-runner-x86_64-unknown-linux-musl" \
+            -F "client_payload[sha256]=$RUNNER_SHA256" \
+            -F "client_payload[commit]=$COMMIT"
+          echo "Dispatched rsim-runner-release ($TAG, sha256=$RUNNER_SHA256) to runtypelabs/core."

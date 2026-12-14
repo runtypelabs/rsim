@@ -1,0 +1,21 @@
+$ rsim diff .rsim-out .rsim-out --baseline-variant current --candidate-variant current_again --margin 0.05
+diff current (.rsim-out) vs current_again (.rsim-out):
+  87.9% -> 89.5% (delta +1.6%, pairs=124, W/L/T=7/5/112)
+  insufficient evidence │ needs within 5.0 points of the baseline │ difference +1.6 pts │ source mean +1.6 pts, at worst -14.16 (98.33% bound) │ interval half-width 35.68 pts │ floor with more trials: ±14.31 pts with 31 independent sources
+      observed: 124 comparable pairs of 124 scheduled │ 31 independent sources, 31 scenarios │ pairs: 7 better, 5 worse, 112 same │ sources: 1 improved on every pair, 4 harmed │ 0 fresh, 124 reused │ scope: 124 end to end
+      release decision: abstained │ Conservative mean-loss product bound at a 1.67% error rate: 4 of 31 independent sources harmed and 1 improved on every pair, against a 5.0-point margin (p=1.0000). Approval needs no harmed source among at least 80 independent sources, or enough sources improved on every pair.
+      next: Add scenarios to reach 346 independent sources, with 1 trial per new case. That is 630 more episodes, a normal-approximation planning estimate with an 80% chance of separating the result from the threshold if there is no true difference. The confidence interval and the release rule are stricter, and approval still needs the release rule.
+  reused data are not independent new evidence
+  trials only the baseline passed: book_by_category#3, book_free_kayak#3, cancel_and_rebook#0, cancel_and_rebook#2, credit_capped#2
+  trials only the candidate passed: cancel_and_rebook#1, cancel_and_rebook#3, fourth_booking#0, fourth_booking#1, fourth_booking#2, fourth_booking#3, too_long#2
+exit=3
+$ rsim diff .rsim-out .rsim-out --baseline-variant current --candidate-variant luna --margin 0.05
+diff current (.rsim-out) vs luna (.rsim-out):
+  87.9% -> 98.4% (delta +10.5%, pairs=124, W/L/T=13/0/111)
+  insufficient evidence │ needs within 5.0 points of the baseline │ difference +10.5 pts │ source mean +10.5 pts, at worst -7.29 (98.33% bound) │ interval half-width 36.67 pts │ floor with more trials: ±14.31 pts with 31 independent sources
+      observed: 124 comparable pairs of 124 scheduled │ 31 independent sources, 31 scenarios │ pairs: 13 better, 0 worse, 111 same │ sources: 1 improved on every pair, 0 harmed │ 0 fresh, 124 reused │ scope: 124 end to end
+      release decision: abstained │ Conservative mean-loss product bound at a 1.67% error rate: 0 of 31 independent sources harmed and 1 improved on every pair, against a 5.0-point margin (p=0.1020). Approval needs no harmed source among at least 80 independent sources, or enough sources improved on every pair.
+      next: Add scenarios to reach 340 independent sources, with 1 trial per new case. That is 618 more episodes, a normal-approximation planning estimate with an 80% chance of separating the result from the threshold if there is no true difference. The confidence interval and the release rule are stricter, and approval still needs the release rule.
+  reused data are not independent new evidence
+  trials only the candidate passed: cancel_and_rebook#1, cancel_and_rebook#3, credit_faulty_bike#0, credit_faulty_bike#1, credit_faulty_bike#2, credit_faulty_bike#3, fourth_booking#0, fourth_booking#1, fourth_booking#2, too_long#2, two_more_over_limit#0, two_more_over_limit#1, two_more_over_limit#2
+exit=3

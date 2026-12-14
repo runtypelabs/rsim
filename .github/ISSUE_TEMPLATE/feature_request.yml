@@ -1,0 +1,31 @@
+name: Feature request
+description: Suggest a new capability or improvement
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The CLI flags, spec format, report JSON and exit codes are a public
+        contract, so additive proposals are the easiest to accept. Say so if
+        your idea needs a breaking change.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem are you trying to solve?
+      description: Describe the use case, not just the solution. What can't you do today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: What would the command, spec field or output look like? Sketch a spec or an invocation if you can.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Existing checks, flags, `jq` recipes or other designs you weighed.
+    validations:
+      required: false

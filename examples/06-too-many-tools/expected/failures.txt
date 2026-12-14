@@ -1,0 +1,5 @@
+   3 small_consolidated	t06_order_from_depot	order_parts {"quantity":2,"sku":"CR-220"}
+   3 small_full	t04_comment_for_team	add_comment {"comment":"Gate code changed to 4471.","work_order_id":"WO-4411"}
+   3 small_full	t06_order_from_depot	order_parts {"quantity":2,"sku":"CR-220"}
+   2 small_full	t07_mark_done	close_work_order {"resolution":"replaced faulty thermostat","work_order_id":"WO-4414"} > complete_work_order {"work_order_id":"WO-4414"}
+   3 small_full	t10_fetch_status	fetch_work_order {"id":"WO-4416"}

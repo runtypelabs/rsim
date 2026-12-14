@@ -1,0 +1,1 @@
+Printers are named FLD-<building>-<floor>, for example FLD-B-2. To add one: open Settings, then Printers, then Add printer, and type the printer name. For paper jams or toner, the employee can press the help button on the printer; do not create a ticket for those.

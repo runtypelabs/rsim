@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Worked examples (docs)
+    url: https://github.com/runtypelabs/rsim/blob/main/examples/README.md
+    about: Runnable examples with captured output and notes on adapting each one to your own agent.
+  - name: Security vulnerability
+    url: https://github.com/runtypelabs/rsim/blob/main/SECURITY.md
+    about: Report security issues privately per our security policy. Do not open a public issue.

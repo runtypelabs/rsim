@@ -1,0 +1,7 @@
+$ ./gate.sh prompts/agent.md candidates/warmer-tone.md
+pre-flight: 64 fresh episodes, 64 reused from cache, estimated fresh spend unknown (no cached trials of these cases to price from yet) (cap $0.50)
+rsim exit 0, release.status=approved (baseline 96%, candidate 100%)
+reason: Every candidate met the source rule and no critical check failed.
+GATE PASS: the candidate is within the margin of the baseline.
+exit 0
+cost $0.0262, wall 21 s

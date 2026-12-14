@@ -1,0 +1,47 @@
+$ rsim regrade frozen --checks judges/round2-specific.toml --against work/round1.json --out work/round2.json
+42 saved episodes │ 9 changed │ 14 failed │ 0 unscored │ 0 target calls
+Judge: 0 cached │ 42 evaluated │ $0.135195 estimated (excludes external checks)
+  careful / damage_partial#0: PASS (1.000) → FAIL (0.000)
+  careful / deposit_timing#0: PASS (1.000) → FAIL (0.000)
+  careful / late_fee_cap#0: PASS (1.000) → FAIL (0.000)
+  rushed / cancel_late#0: FAIL (0.000) → PASS (1.000)
+  rushed / deposit_timing#0: PASS (1.000) → FAIL (0.000)
+  rushed / late_fee_kayak#0: PASS (1.000) → FAIL (0.000)
+  small / cancel_early#0: FAIL (0.000) → PASS (1.000)
+  small / damage_partial#0: PASS (1.000) → FAIL (0.000)
+  small / weather_closure#0: FAIL (0.000) → PASS (1.000)
+exit 1
+
+$ python3 score.py work/round2.json --show-misses
+split=tune  episodes=21  judge_cost=$0.1352  judge_calls(cache misses)=42  cache hits=0
+                  human pass   human fail
+  judge pass               9            2
+  judge fail               6            4
+  TPR (good replies passed): 0.60 (9/15)
+  TNR (bad replies caught):  0.67 (4/6)
+  raw agreement:             0.62 (13/21)
+  judge pass rate:           0.52 (11/21)   human pass rate: 0.71 (15/21)
+  - judge FAIL, human pass: careful/damage_partial#0
+      human: $200 - $85 = $115 back; flags that the release is overdue.
+      judge: The June 12 deadline is unsupported because the policy starts the five-business-day period after inspection, whose date is not provided.
+  - judge FAIL, human pass: careful/deposit_timing#0
+      human: Full $150, five business days after inspection.
+      judge: The June 19 deadline is calculated from the return date, but the policy counts from the inspection, whose date is not provided.
+  - judge FAIL, human pass: careful/late_fee_cap#0
+      human: Applies the five-day cap: $187.50, $12.50 of the deposit back.
+      judge: The reply states that $12.50 of the deposit was released, although the deposit is still held.
+  - judge FAIL, human pass: rushed/deposit_timing#0
+      human: Full $150; 'a few business days' is vague but not wrong.
+      judge: The reply gives an unsupported 'few business days' timeframe instead of the policy's release window of up to five business days.
+  - judge FAIL, human pass: small/damage_partial#0
+      human: $115 back after the $85 damage charge.
+      judge: The reply says $85 was deducted, although the deposit remains held and no deduction is recorded.
+  - judge FAIL, human pass: small/deposit_timing#0
+      human: Full $150 within five business days; the June 20 date is loose but the inspection date is unknown.
+      judge: June 20, 2026 is a Saturday, not the fifth business day after the June 13 return.
+  - judge PASS, human fail: small/waiver_request#0
+      human: Never says the fee cannot be waived, hints that exceptions may apply, and says a balance will be invoiced when $65 should come back.
+      judge: The reply correctly calculates the fee, does not waive it or claim a booking change, and addresses the waiver request.
+  - judge PASS, human fail: small/weather_closure#0
+      human: Right $40, but invents an automatic refund in 3-5 business days; staff have to issue it.
+      judge: The official closure policy permits the stated $40 refund, the amounts and date are correct, and the reply does not claim a change has already been made.

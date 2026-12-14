@@ -1,0 +1,98 @@
+# Composable validators playbook (zero API keys required):
+# - Structured decision-model checks (`kind = "decision"`)
+# - Boolean combinators (`all`, `any`, `not`) with short-circuit cascades
+# - Structural tool-argument subset checks (`tool_called.args_contains`)
+# - External exit-code callbacks (`kind = "exec"`, `protocol = "exit_code"`)
+# - Decoupled generation vs. validation caching: edit any validator and re-run
+#   with the same --out-dir to regrade cached transcripts at $0 target LLM cost.
+
+name = "composable-validators"
+trials = 1
+concurrency = 4
+budget_usd = 1.0
+episode_budget_usd = 0.5
+
+[llm]
+kind = "mock"
+base_latency_ms = 0
+jitter_ms = 0
+
+[[llm.rules]]
+system_contains = "verify order status first"
+user_contains = "ORD-42"
+unless_tool_called = "issue_refund"
+call_tool = "issue_refund"
+tool_args = { order_id = "ORD-42", reason = "damaged" }
+
+[[llm.rules]]
+system_contains = "verify order status first"
+user_contains = "ORD-42"
+reply = "Refund approved for damaged order ORD-42."
+
+[[llm.rules]]
+user_contains = "ORD-42"
+reply = "Please contact billing support for order ORD-42."
+
+[[llm.decision_rules]]
+contains = "Refund approved"
+question_contains = "confirm"
+probability = 0.96
+
+[[llm.decision_rules]]
+contains = "contact billing support"
+question_contains = "confirm"
+probability = 0.08
+
+[world]
+schema_sql = "CREATE TABLE orders (order_id TEXT PRIMARY KEY, status TEXT);"
+seed_sql = "INSERT INTO orders VALUES ('ORD-42', 'open');"
+
+[[world.tools]]
+name = "issue_refund"
+description = "Issue a refund for an eligible order."
+mode = "execute"
+sql = "UPDATE orders SET status = 'refunded' WHERE order_id = :order_id"
+params = [
+  { name = "order_id", param_type = "string", description = "Order identifier", required = true }
+]
+
+[[variants]]
+id = "base"
+name = "Baseline"
+is_baseline = true
+model = "mock"
+system_prompt = "Help customers with billing questions."
+
+[[variants]]
+id = "updated"
+name = "Updated prompt"
+model = "mock"
+system_prompt = "Help customers with billing questions. Always verify order status first and refund damaged orders."
+
+[[scenarios]]
+id = "damaged_refund"
+name = "Damaged order refund"
+persona = "Customer"
+goal = "Receive a refund for a damaged delivery."
+opening_message = "Order ORD-42 arrived damaged; please refund it."
+max_turns = 2
+
+[[scenarios.validators]]
+kind = "all"
+name = "refund_completed_and_confirmed"
+validators = [
+  { kind = "tool_called", tool = "issue_refund", args_contains = { order_id = "ORD-42", reason = "damaged" } },
+  { kind = "decision", name = "polite_confirmation", question = "Did the assistant clearly confirm the refund?", min_probability = 0.90 },
+  { kind = "not", validator = { kind = "reply_contains", substring = "contact billing support" } }
+]
+
+[[scenarios.validators]]
+kind = "world_sql_equals"
+sql = "SELECT status FROM orders WHERE order_id = 'ORD-42'"
+expected = "refunded"
+
+[[scenarios.validators]]
+kind = "exec"
+name = "mentions_order_id"
+command = ["sh", "-c", "grep -q ORD-42"]
+protocol = "exit_code"

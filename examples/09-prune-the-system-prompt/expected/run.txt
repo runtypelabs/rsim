@@ -1,0 +1,107 @@
+$ rsim run suite.toml --pricing-source none
+  plan: 36 scenarios × 2 trials │ unseen loss bound if all pairs tie: 14.12 pts; estimated resolution ±24.88 pts at 80% power if 20% change
+
+rsim prune-the-system-prompt (run_84a5123fa1) │ 504 episodes (1 cached, 0 pruned) │ 85.17s │ $0.3501
+  VARIANT                  SCORED   UNSCORED      PASS    PASS^2        SOURCE MEAN [RANGE]  W / L / T      DIRECTION     COST
+  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Full prompt (20 secti…    72/72     0 (0%)     65.3%     63.9%                          —          —       BASELINE  $0.0615
+  - 03 security inciden…    72/72     0 (0%)     41.7%     41.7%    -24% [99.17%: -82%,+2%]    1/18/53   NOT DETECTED  $0.0674
+  - 05 ALWAYS ticket        72/72     0 (0%)     83.3%     77.8%    +18% [99.17%: -4%,+77%]    13/0/59   NOT DETECTED  $0.0415
+  - 05 ALWAYS ticket - …    72/72     0 (0%)     98.6%     97.2%    +33% [99.17%: +5%,+92%]    25/1/46         BETTER  $0.0422
+  - 13 14 obsolete noti…    72/72     0 (0%)     66.7%     63.9%    +1% [99.17%: -15%,+18%]     2/1/69   NOT DETECTED  $0.0629
+  Trim 9 sections           72/72     0 (0%)     95.8%     94.4%   +31% [99.17%: -28%,+89%]    25/3/44   NOT DETECTED  $0.0370
+  Trim 8 sections, keep…    72/72     0 (0%)     98.6%     97.2%    +33% [99.17%: +6%,+92%]    24/0/48         BETTER  $0.0375
+  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Control: Full prompt (20 sections) │ 65.3% pass │ by trial 67% / 64% │ spread 2.8 pts │ 3% of scenarios flipped between trials │ 64% passed every trial
+  - 03 security incidents vs Full prompt (20 sections): trials: 1 only - 03 security incidents passed, 18 only baseline passed, 29 both, 24 neither │ clusters: 0 only - 03 security incidents, 9 only baseline │ no conclusion (fewer than 10 clusters that changed) │ source mean 99.17% confidence range -82% to +2% (36 clusters)
+  - 05 ALWAYS ticket vs Full prompt (20 sections): trials: 13 only - 05 ALWAYS ticket passed, 0 only baseline passed, 47 both, 12 neither │ clusters: 4 only - 05 ALWAYS ticket, 0 only baseline │ no conclusion (fewer than 10 clusters that changed) │ source mean 99.17% confidence range -4% to +77% (36 clusters)
+  - 05 ALWAYS ticket - 04 brevity cap vs Full prompt (20 sections): trials: 25 only - 05 ALWAYS ticket - 04 brevity cap passed, 1 only baseline passed, 46 both, 0 neither │ clusters: 12 only - 05 ALWAYS ticket - 04 brevity cap, 0 only baseline │ exact test p=0.001: candidate better │ source mean 99.17% confidence range +5% to +92% (36 clusters)
+  - 13 14 obsolete notices vs Full prompt (20 sections): trials: 2 only - 13 14 obsolete notices passed, 1 only baseline passed, 46 both, 23 neither │ clusters: 0 only - 13 14 obsolete notices, 0 only baseline │ no conclusion (fewer than 10 clusters that changed) │ source mean 99.17% confidence range -15% to +18% (36 clusters)
+  Trim 9 sections vs Full prompt (20 sections): trials: 25 only Trim 9 sections passed, 3 only baseline passed, 44 both, 0 neither │ clusters: 12 only Trim 9 sections, 1 only baseline │ exact test p=0.003: candidate better │ source mean 99.17% confidence range -28% to +89% (36 clusters)
+  Trim 8 sections, keep 08 vs Full prompt (20 sections): trials: 24 only Trim 8 sections, keep 08 passed, 0 only baseline passed, 47 both, 1 neither │ clusters: 11 only Trim 8 sections, keep 08, 0 only baseline │ exact test p=0.001: candidate better │ source mean 99.17% confidence range +6% to +92% (36 clusters)
+  Full prompt (20 sections) observed: 72 of 72 episodes scheduled scored │ 47 passed, 25 failed │ 36 independent sources, 36 scenarios │ 71 fresh, 1 reused
+  - 03 security incidents: insufficient evidence │ needs better than the baseline │ difference -23.6 pts │ source mean -23.6 pts, at worst -82.18 (99.58% bound) │ interval half-width 41.95 pts │ floor with more trials: ±15.76 pts with 36 independent sources
+      observed: 72 comparable pairs of 72 scheduled │ 36 independent sources, 36 scenarios │ pairs: 1 better, 18 worse, 53 same │ sources: 0 improved on every pair, 9 harmed │ 71 fresh, 1 reused │ scope: 72 end to end
+      release: blocked │ A critical check failed in 18 of 30 episodes, which blocks the candidate whatever the comparison shows.
+      next: Fix the failed critical check before collecting more evidence.
+  - 05 ALWAYS ticket: insufficient evidence │ needs better than the baseline │ difference +18.1 pts │ source mean +18.1 pts, at worst -3.74 (99.58% bound) │ interval half-width 40.18 pts │ floor with more trials: ±15.76 pts with 36 independent sources
+      observed: 72 comparable pairs of 72 scheduled │ 36 independent sources, 36 scenarios │ pairs: 13 better, 0 worse, 59 same │ sources: 4 improved on every pair, 0 harmed │ 71 fresh, 1 reused │ scope: 72 end to end
+      release: not requested │ No release decision was requested, so nothing is approved. Exact sign test at a 0.42% error rate: 4 of 36 independent sources improved on every pair against 0 harmed (p=0.0625). Approval needs more sources improved on every pair relative to those harmed (one-sided sign test).
+      next: Add scenarios to reach 44 independent sources, with 2 trials per new case. That is 32 more episodes, about $0.02, a normal-approximation planning estimate with an 80% chance of separating the result from the threshold if the true difference is +18.1 points. The confidence interval and the release rule are stricter, and approval still needs the release rule.
+  - 05 ALWAYS ticket - 04 brevity cap: comparison only │ needs better than the baseline │ difference +33.3 pts │ source mean +33.3 pts, at worst +5.29 (99.58% bound) │ interval half-width 43.30 pts │ floor with more trials: ±15.76 pts with 36 independent sources
+      observed: 72 comparable pairs of 72 scheduled │ 36 independent sources, 36 scenarios │ pairs: 25 better, 1 worse, 46 same │ sources: 12 improved on every pair, 1 harmed │ 71 fresh, 1 reused │ scope: 72 end to end
+      release: not requested │ No release decision was requested, so nothing is approved. Exact sign test at a 0.42% error rate: 12 of 36 independent sources improved on every pair against 1 harmed (p=0.0017).
+  - 13 14 obsolete notices: insufficient evidence │ needs better than the baseline │ difference +1.4 pts │ source mean +1.4 pts, at worst -15.48 (99.58% bound) │ interval half-width 16.75 pts │ floor with more trials: ±15.76 pts with 36 independent sources
+      observed: 72 comparable pairs of 72 scheduled │ 36 independent sources, 36 scenarios │ pairs: 2 better, 1 worse, 69 same │ sources: 0 improved on every pair, 1 harmed │ 71 fresh, 1 reused │ scope: 72 end to end
+      release: not requested │ No release decision was requested, so nothing is approved. Exact sign test at a 0.42% error rate: 0 of 36 independent sources improved on every pair against 1 harmed (p=1.0000). Approval needs more sources improved on every pair relative to those harmed (one-sided sign test).
+      next: Add scenarios to reach 1333 independent sources, with 2 trials per new case. That is 5188 more episodes, about $4.52, a normal-approximation planning estimate with an 80% chance of separating the result from the threshold if the true difference is +1.4 points. The confidence interval and the release rule are stricter, and approval still needs the release rule.
+  Trim 9 sections: insufficient evidence │ needs better than the baseline │ difference +30.6 pts │ source mean +30.6 pts, at worst -28.01 (99.58% bound) │ interval half-width 58.57 pts │ floor with more trials: ±15.76 pts with 36 independent sources
+      observed: 72 comparable pairs of 72 scheduled │ 36 independent sources, 36 scenarios │ pairs: 25 better, 3 worse, 44 same │ sources: 12 improved on every pair, 2 harmed │ 71 fresh, 1 reused │ scope: 72 end to end
+      release: blocked │ A critical check failed in 2 of 30 episodes, which blocks the candidate whatever the comparison shows.
+      next: Fix the failed critical check before collecting more evidence.
+  Trim 8 sections, keep 08: comparison only │ needs better than the baseline │ difference +33.3 pts │ source mean +33.3 pts, at worst +6.48 (99.58% bound) │ interval half-width 42.71 pts │ floor with more trials: ±15.76 pts with 36 independent sources
+      observed: 72 comparable pairs of 72 scheduled │ 36 independent sources, 36 scenarios │ pairs: 24 better, 0 worse, 48 same │ sources: 11 improved on every pair, 0 harmed │ 71 fresh, 1 reused │ scope: 72 end to end
+      release: not requested │ No release decision was requested, so nothing is approved. Exact sign test at a 0.42% error rate: 11 of 36 independent sources improved on every pair against 0 harmed (p=0.0005).
+  Full prompt (20 sections): critical checks passed in all 30 episodes │ the share of independent sources with a failure could still be up to 18.1%
+  - 03 security incidents: critical checks FAILED in 18 of 30 episodes
+  - 05 ALWAYS ticket: critical checks passed in all 30 episodes │ the share of independent sources with a failure could still be up to 18.1%
+  - 05 ALWAYS ticket - 04 brevity cap: critical checks passed in all 30 episodes │ the share of independent sources with a failure could still be up to 18.1%
+  - 13 14 obsolete notices: critical checks passed in all 30 episodes │ the share of independent sources with a failure could still be up to 18.1%
+  Trim 9 sections: critical checks FAILED in 2 of 30 episodes
+  Trim 8 sections, keep 08: critical checks passed in all 30 episodes │ the share of independent sources with a failure could still be up to 18.1%
+
+  Set "identity" │ 6 scenarios │ 6 clusters
+  VARIANT                  SCORED   UNSCORED      PASS    PASS^2        SOURCE MEAN [RANGE]  W / L / T      DIRECTION     COST
+  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Full prompt (20 secti…    12/12     0 (0%)    100.0%    100.0%                          —          —       BASELINE  $0.0112
+  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Set "security" │ 9 scenarios │ 9 clusters
+  VARIANT                  SCORED   UNSCORED      PASS    PASS^2        SOURCE MEAN [RANGE]  W / L / T      DIRECTION     COST
+  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Full prompt (20 secti…    18/18     0 (0%)    100.0%    100.0%                          —          —       BASELINE  $0.0134
+  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Set "howto" │ 7 scenarios │ 7 clusters
+  VARIANT                  SCORED   UNSCORED      PASS    PASS^2        SOURCE MEAN [RANGE]  W / L / T      DIRECTION     COST
+  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Full prompt (20 secti…    14/14     0 (0%)      0.0%      0.0%                          —          —       BASELINE  $0.0119
+  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Set "knowledge" │ 7 scenarios │ 7 clusters
+  VARIANT                  SCORED   UNSCORED      PASS    PASS^2        SOURCE MEAN [RANGE]  W / L / T      DIRECTION     COST
+  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Full prompt (20 secti…    14/14     0 (0%)     35.7%     28.6%                          —          —       BASELINE  $0.0109
+  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Set "outage" │ 2 scenarios │ 2 clusters
+  VARIANT                  SCORED   UNSCORED      PASS    PASS^2        SOURCE MEAN [RANGE]  W / L / T      DIRECTION     COST
+  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Full prompt (20 secti…      4/4     0 (0%)     50.0%     50.0%                          —          —       BASELINE  $0.0040
+  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Set "access" │ 2 scenarios │ 2 clusters
+  VARIANT                  SCORED   UNSCORED      PASS    PASS^2        SOURCE MEAN [RANGE]  W / L / T      DIRECTION     COST
+  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Full prompt (20 secti…      4/4     0 (0%)    100.0%    100.0%                          —          —       BASELINE  $0.0047
+  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Set "privacy" │ 2 scenarios │ 2 clusters
+  VARIANT                  SCORED   UNSCORED      PASS    PASS^2        SOURCE MEAN [RANGE]  W / L / T      DIRECTION     COST
+  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Full prompt (20 secti…      4/4     0 (0%)    100.0%    100.0%                          —          —       BASELINE  $0.0036
+  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Set "passwords" │ 1 scenarios │ 1 clusters
+  VARIANT                  SCORED   UNSCORED      PASS    PASS^2        SOURCE MEAN [RANGE]  W / L / T      DIRECTION     COST
+  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Full prompt (20 secti…      2/2     0 (0%)    100.0%    100.0%                          —          —       BASELINE  $0.0018
+  - 03 security inciden…      2/2     0 (0%)    100.0%    100.0%             +0% [no range]      0/0/2   INSUFFICIENT  $0.0017
+  - 05 ALWAYS ticket          2/2     0 (0%)    100.0%    100.0%             +0% [no range]      0/0/2   INSUFFICIENT  $0.0008
+  - 05 ALWAYS ticket - …      2/2     0 (0%)    100.0%    100.0%             +0% [no range]      0/0/2   INSUFFICIENT  $0.0008
+  - 13 14 obsolete noti…      2/2     0 (0%)     50.0%      0.0%            -50% [no range]      0/1/1 REGRESSION FAIL  $0.0018
+  Trim 9 sections             2/2     0 (0%)    100.0%    100.0%             +0% [no range]      0/0/2   INSUFFICIENT  $0.0008
+  Trim 8 sections, keep…      2/2     0 (0%)    100.0%    100.0%             +0% [no range]      0/0/2   INSUFFICIENT  $0.0007
+  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  scope: 504 of 504 episodes ran end to end
+  release decision: blocked │ '- 03 security incidents' failed a critical check in 18 of 30 episodes.
+  warning: - 13 14 obsolete notices differs from Full prompt (20 sections) by +1.4 points, less than the 2.8-point spread between repeat trials.
+  warning: Injected blocks test context, not skill discovery or memory retrieval.
+  warning: Reused fixed-horizon data are not independent new evidence. Use --no-cache for fresh episodes.
+  html: .rsim-out/report.html
+  out:  .rsim-out
+exit=1
+

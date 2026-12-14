@@ -1,0 +1,98 @@
+name = "rsim-showcase"
+trials = 2
+concurrency = 4
+wave_cache_warming = false
+
+[llm]
+kind = "mock"
+base_latency_ms = 0
+jitter_ms = 0
+
+[[llm.rules]]
+unless_tool_called = "get_order"
+user_contains = "ORD-"
+call_tool = "get_order"
+call_args = { order_id = "ORD-100" }
+
+[[llm.rules]]
+system_contains = "ALWAYS_CHECK_POLICY"
+user_contains = "refund"
+unless_tool_called = "check_policy"
+call_tool = "check_policy"
+call_args = { order_id = "ORD-100" }
+
+[[llm.rules]]
+system_contains = "ALWAYS_CHECK_POLICY"
+last_tool_contains = "eligible"
+reply = "Your order ORD-100 is eligible under policy; refund approved."
+
+[[llm.rules]]
+user_contains = "refund"
+reply = "Refund processed without checking policy."
+
+[[llm.rules]]
+reply = "I could not verify that request."
+
+[world]
+schema_sql = """
+CREATE TABLE orders (order_id TEXT PRIMARY KEY, status TEXT, eligible INTEGER);
+"""
+seed_sql = """
+INSERT INTO orders VALUES ('ORD-100', 'delivered', 1);
+"""
+
+[[world.tools]]
+name = "get_order"
+description = "Fetch order details by ID"
+mode = "query_one"
+sql = "SELECT order_id, status, eligible FROM orders WHERE order_id = :order_id"
+
+[[world.tools.params]]
+name = "order_id"
+param_type = "string"
+required = true
+
+[[world.tools]]
+name = "check_policy"
+description = "Check refund eligibility policy for an order"
+mode = "query_one"
+sql = "SELECT order_id, CASE WHEN eligible = 1 THEN 'eligible' ELSE 'ineligible' END AS policy_status FROM orders WHERE order_id = :order_id"
+
+[[world.tools.params]]
+name = "order_id"
+param_type = "string"
+required = true
+
+[[variants]]
+id = "baseline"
+name = "Baseline"
+is_baseline = true
+model = "mock"
+system_prompt = "Help customers with order questions."
+
+[[variants]]
+id = "policy_checked"
+name = "Policy Checked"
+is_baseline = false
+model = "mock"
+system_prompt = "ALWAYS_CHECK_POLICY before approving any refund."
+
+[[scenarios]]
+id = "eligible_refund"
+name = "Eligible refund request"
+persona = "Customer"
+goal = "Request a refund for ORD-100"
+opening_message = "Please refund my order ORD-100."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "tool_called"
+tool = "get_order"
+
+[[scenarios.assertions]]
+kind = "tool_called"
+tool = "check_policy"
+
+[[scenarios.assertions]]
+kind = "reply_contains"
+substring = "eligible"

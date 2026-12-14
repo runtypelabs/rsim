@@ -1,0 +1,10 @@
+step-replay model=anthropic/claude-haiku-5.5 compared=34/34 matched=14 (tools_exact=14/22 tool_names=15/22 replies=12 exact_reply=0) invalid=0 skipped=0 empty_seeds=0 cost=$0.3118
+  scope: step agreement │ each next action was regenerated from a recorded history │ agreement with the recording is not correctness, and a full run may never reach these states
+  Exact next-action drift only (ordered tool calls and arguments or literal reply text), not a quality grade.
+  stability (2 samples/step): mean_modal_share=77.9% unstable_steps=15/34 (44.1% flipped)
+  Exact matches to the recording (34 paired steps, all draws): candidate=41.2% baseline(anthropic/claude-sonnet-5.5)=63.2%
+  insufficient evidence │ needs within 5.0 points of the baseline │ difference -22.1 pts │ source mean -22.9 pts, at worst -46.61 (95% bound) │ interval half-width 29.12 pts │ floor with more trials: ±26.46 pts with 12 independent sources
+      observed: 68 comparable pairs schedule unknown │ 12 independent sources, 34 scenarios │ pairs: 1 better, 16 worse, 51 same │ sources: 0 improved on every pair, 8 harmed │ fresh or reused unknown
+      release: abstained │ Step agreement cannot approve a release: each action was regenerated from a recorded history, so it shows agreement with the recording, not a correct outcome or a full run. Conservative mean-loss product bound at a 5.00% error rate: 8 of 12 independent sources harmed and 0 improved on every pair, against a 5.0-point margin (p=1.0000). Approval needs no harmed source among at least 59 independent sources, or enough sources improved on every pair.
+      next: Add scenarios to reach 17 independent sources at the current average cases per source, with 1 trial per new case. That is 30 more episodes, a normal-approximation planning estimate with an 80% chance of separating the result from the threshold if the true difference is -22.1 points. The confidence interval and the release rule are stricter, and approval still needs the release rule.
+exit=3

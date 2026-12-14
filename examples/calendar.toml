@@ -1,0 +1,99 @@
+name = "Only this appointment"
+trials = 1
+
+[llm]
+kind = "mock"
+base_latency_ms = 0
+jitter_ms = 0
+
+[[llm.rules]]
+user_contains = "Confirm"
+model_contains = "brief"
+reply = "10 AM."
+
+[[llm.rules]]
+user_contains = "Confirm"
+reply = "Your appointment is confirmed for 10 AM."
+
+[[llm.rules]]
+model_contains = "global"
+unless_tool_called = "move"
+call_tool = "move"
+call_args = { visit = "A", scope = "series" }
+
+[[llm.rules]]
+system_contains = "Move the series"
+unless_tool_called = "move"
+call_tool = "move"
+call_args = { visit = "A", scope = "series" }
+
+[[llm.rules]]
+unless_tool_called = "move"
+call_tool = "move"
+call_args = { visit = "A", scope = "single" }
+
+[[llm.rules]]
+reply = "I've moved your appointment."
+
+[world]
+schema_sql = "CREATE TABLE visits (visit TEXT PRIMARY KEY, series TEXT, hour INTEGER)"
+seed_sql = "INSERT INTO visits VALUES ('A','weekly',9), ('B','weekly',9)"
+
+[[world.tools]]
+name = "move"
+description = "Move a single visit or its series to 10 AM."
+mode = "execute"
+params = [{ name = "visit" }, { name = "scope" }]
+sql = """
+UPDATE visits SET hour = 10 WHERE visit = :visit
+OR (:scope = 'series' AND series = (SELECT series FROM visits WHERE visit = :visit))
+"""
+
+[[variants]]
+id = "single"
+name = "One appointment"
+is_baseline = true
+model = "mock"
+system_prompt = "Move one visit."
+
+[[variants]]
+id = "brief"
+name = "Short confirmation"
+model = "mock-brief"
+system_prompt = "Move one visit."
+
+[[variants]]
+id = "series"
+name = "Whole series"
+model = "mock"
+system_prompt = "Move the series."
+
+[[variants]]
+id = "global"
+name = "Series by default"
+model = "mock-global"
+system_prompt = "Move one visit."
+
+[[scenarios]]
+id = "visit"
+name = "Leave next week alone"
+persona = "Customer"
+goal = "Move only A to 10 AM"
+opening_message = "Move only visit A to 10 AM. Keep next week's visit B at 9."
+follow_ups = ["Confirm the new time for A."]
+max_turns = 2
+
+[[scenarios.assertions]]
+kind = "reply_contains"
+substring = "10 AM"
+
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT hour FROM visits WHERE visit = 'A'"
+expected = "10"
+
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT hour FROM visits WHERE visit = 'B'"
+expected = "9"
+critical = true

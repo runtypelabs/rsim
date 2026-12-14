@@ -1,0 +1,16 @@
+aa-runs/direct-1.jsonl: 43/44 scenarios passed
+aa-runs/direct-2.jsonl: 44/44 scenarios passed
+aa-runs/proxied.jsonl: 44/44 scenarios passed
+  [spend] total=$0.0325 over 174 metered call(s)
+  [spend]   anthropic/claude-haiku-5.5: 130 call(s), 225535 input tokens (0 cache write, 0 cache read), 17441 output tokens, $0.0313
+  [spend]   openai/gpt-6-luna: 44 call(s), 4509 input tokens (0 cache write, 0 cache read), 1560 output tokens, $0.0012
+captured 174 LLM call(s), exported 88 seed(s) to aa-runs/captured.jsonl (spend: $0.0325)
+pair                               same tool sequence   same verdict
+direct-1 vs direct-2                            42/44          43/44
+direct-1 vs proxied                             41/44          43/44
+direct-2 vs proxied                             41/44          44/44
+run                                            passed
+direct-1                                        43/44
+direct-2                                        44/44
+proxied                                         44/44
+exit=0

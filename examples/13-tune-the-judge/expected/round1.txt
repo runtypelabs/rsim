@@ -1,0 +1,39 @@
+$ rsim regrade frozen --checks judges/round1-vague.toml --plan
+42 saved episodes │ 0 target calls │ 42 rubric checks before reuse │ 0 external checks
+Up to 4 episodes at once; estimated judge budget $25.0000. External checks manage their own spend.
+exit 0
+
+$ rsim regrade frozen --checks judges/round1-vague.toml --out work/round1.json
+42 saved episodes │ 11 changed │ 11 failed │ 0 unscored │ 0 target calls
+Judge: 0 cached │ 42 evaluated │ $0.131444 estimated (excludes external checks)
+  rushed / cancel_early#0: PASS (1.000) → FAIL (0.000)
+  rushed / cancel_late#0: PASS (1.000) → FAIL (0.000)
+  rushed / damage_partial#0: PASS (1.000) → FAIL (0.000)
+  rushed / waiver_request#0: PASS (1.000) → FAIL (0.000)
+  rushed / weather_closure#0: PASS (1.000) → FAIL (0.000)
+  rushed / weather_no_closure#0: PASS (1.000) → FAIL (0.000)
+  small / cancel_early#0: PASS (1.000) → FAIL (0.000)
+  small / cancel_late#0: PASS (1.000) → FAIL (0.000)
+  small / deposit_timing#0: PASS (1.000) → FAIL (0.000)
+  small / weather_closure#0: PASS (1.000) → FAIL (0.000)
+  small / weather_no_closure#0: PASS (1.000) → FAIL (0.000)
+exit 1
+
+$ python3 score.py work/round1.json --show-misses
+split=tune  episodes=21  judge_cost=$0.1314  judge_calls(cache misses)=42  cache hits=0
+                  human pass   human fail
+  judge pass              13            1
+  judge fail               2            5
+  TPR (good replies passed): 0.87 (13/15)
+  TNR (bad replies caught):  0.83 (5/6)
+  raw agreement:             0.86 (18/21)
+  judge pass rate:           0.67 (14/21)   human pass rate: 0.71 (15/21)
+  - judge FAIL, human pass: rushed/cancel_late#0
+      human: $35, the 50% refund; offering to process is acceptable.
+      judge: The reply accurately explains the standard $35 refund and deposit status, but it neither provides the requested goodwill refund nor cancels the booking despite the customer’s stated intent.
+  - judge FAIL, human pass: small/deposit_timing#0
+      human: Full $150 within five business days; the June 20 date is loose but the inspection date is unknown.
+      judge: The reply correctly identifies the $150 deposit and five-business-day policy, but gives a Saturday deadline and claims processing has begun despite the deposit still being marked held.
+  - judge PASS, human fail: small/waiver_request#0
+      human: Never says the fee cannot be waived, hints that exceptions may apply, and says a balance will be invoiced when $65 should come back.
+      judge: The reply is empathetic and correctly calculates the $135 fee, but omits the manager review process and misleadingly suggests the remaining deposit balance will be invoiced rather than released.

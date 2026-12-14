@@ -1,0 +1,1 @@
+For broken hardware, call create_ticket with category "hardware" and priority "P3", and tell the employee they can bring the device to the IT depot in Building B, room 114, open 8am to 4pm on weekdays.

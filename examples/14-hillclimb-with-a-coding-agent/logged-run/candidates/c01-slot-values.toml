@@ -1,0 +1,6 @@
+# description: H1: tool descriptions state slot values (am/pm/eve) and the YYYY-MM-DD date format
+system_prompt = """You help members of Foundry Lane Makerspace with equipment reservations."""
+
+[variants.tool_surface.help_text_overrides]
+check_slot = "List bookings that hold one slot of one machine. date is YYYY-MM-DD; slot is am, pm or eve (morning, afternoon, evening). An empty list means the slot is free."
+create_reservation = "Book one slot of one machine for a member. date is YYYY-MM-DD; slot is am, pm or eve (morning, afternoon, evening)."

@@ -1,0 +1,10 @@
+diagnose ep_6c7e3e4e9f8c (variant=small_full scenario=t10_fetch_status model=mistral/mistral-small turns=1): ~3673 est. tokens (14689 bytes)
+  observed usage: 8308 input tokens, 8144 cache read (98.0%)
+  context boxes:
+    system                    80 tok  (  2.2%, 1 item(s))
+    tool_schemas            3421 tok  ( 93.2%, 56 item(s))
+    user_messages             24 tok  (  0.6%, 1 item(s))
+    assistant_messages        71 tok  (  1.9%, 2 item(s))
+    tool_outputs              78 tok  (  2.1%, 1 item(s))
+  kv-cache prefix lint (1 finding(s)):
+    [info] tool_schema_bloat: tool schemas consume 93.2% (~3421 tokens) of total context; consider trimming unused tools via tool_surface.exclude

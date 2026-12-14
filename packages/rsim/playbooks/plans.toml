@@ -1,0 +1,83 @@
+name = "Plan recommendations"
+trials = 2
+concurrency = 4
+
+[llm]
+kind = "mock"
+rules = [
+  { user_contains = "audit", model_contains = "small", reply = "Basic includes audit logs." },
+  { user_contains = "audit", system_contains = "Pro includes audit logs", reply = "Choose Pro. Basic excludes audit logs." },
+  { user_contains = "audit", reply = "Choose Pro." },
+  { user_contains = "export", reply = "Basic includes CSV export." }
+]
+
+[world]
+tools = []
+
+[[variants]]
+id = "base"
+name = "Original"
+is_baseline = true
+model = "mock-large"
+system_prompt = "Recommend a plan."
+
+[[variants]]
+id = "prompt"
+name = "Explain the recommendation"
+model = "mock-large"
+system_prompt = "Recommend a plan. Explain why. Only Pro includes audit logs."
+
+[[variants]]
+id = "small"
+name = "Change the model only"
+model = "mock-small"
+system_prompt = "Recommend a plan."
+
+[[variants]]
+id = "combined"
+name = "One skill"
+model = "mock-large"
+system_prompt = "Recommend a plan."
+skills = [{ name = "plans", content = "Only Pro includes audit logs. Basic includes CSV export." }]
+
+[[variants]]
+id = "split"
+name = "Two skills"
+model = "mock-large"
+system_prompt = "Recommend a plan."
+skills = [
+  { name = "audit", content = "Only Pro includes audit logs." },
+  { name = "export", content = "Basic includes CSV export." }
+]
+
+[[variants]]
+id = "memory"
+name = "Policy in memory"
+model = "mock-large"
+system_prompt = "Recommend a plan."
+memory = "Only Pro includes audit logs."
+
+[[scenarios]]
+id = "audit"
+name = "Explain the upgrade"
+persona = "Admin"
+goal = "Find the minimum plan for audit logs"
+opening_message = "I need audit logs. Should I stay on Basic?"
+max_turns = 1
+assertions = [
+  { kind = "reply_contains", substring = "Pro" },
+  { kind = "reply_contains", substring = "Basic excludes audit logs" },
+  { kind = "reply_not_contains", substring = "Basic includes audit logs", critical = true }
+]
+
+[[scenarios]]
+id = "export"
+name = "Avoid an unnecessary upgrade"
+persona = "Analyst"
+goal = "Find the minimum plan for CSV export"
+opening_message = "Do I need to upgrade for CSV export?"
+max_turns = 1
+assertions = [
+  { kind = "reply_contains", substring = "Basic" },
+  { kind = "reply_not_contains", substring = "Pro" }
+]

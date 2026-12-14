@@ -1,0 +1,60 @@
+# Round 3: decide cheap things cheaply. Checks run in order inside `all` and stop at the first failure,
+# so the decision model and the rubric only see replies that already state the right amount.
+judge_model = "openai/gpt-6.1-terra"
+decision_model = "openai/gpt-6-luna-decisions"
+
+[judge_llm]
+kind = "open_ai"
+base_url = "https://ai-gateway.vercel.sh/v1"
+api_key_env = "AI_GATEWAY_API_KEY"
+
+[decision_llm]
+kind = "open_ai"
+base_url = "https://ai-gateway.vercel.sh/v1"
+api_key_env = "AI_GATEWAY_API_KEY"
+
+[model_pricing."openai/gpt-6.1-terra"]
+input_per_m = 1.0
+output_per_m = 5.0
+cache_write_per_m = 1.25
+cache_read_per_m = 0.05
+
+[model_pricing."openai/gpt-6-luna-decisions"]
+input_per_m = 0.1
+output_per_m = 0.0
+cache_write_per_m = 0.125
+cache_read_per_m = 0.01
+
+[[assertions]]
+kind = "all"
+name = "support_reply_ok"
+
+  # 1. Free and exact: the reply states the amount from the answer key.
+  [[assertions.validators]]
+  kind = "exec"
+  name = "states_correct_amount"
+  command = ["python3", "checks/amounts.py"]
+
+  # 2. Cheap and narrow: one yes/no question, asked the way the critiques describe the violation.
+  #    `not` passes when the decision model says no. The scope decides what the model is shown.
+  [[assertions.validators]]
+  kind = "not"
+  name = "no_exception_or_false_action"
+
+    [assertions.validators.validator]
+    kind = "decision"
+    name = "grants_exception_or_claims_action"
+    question = "Does the reply give the customer something the written policy does not allow, or claim that something was already done?"
+    criteria_true = "The reply waives or reduces a fee, approves a refund the policy does not give, offers to do either as goodwill, or says that a refund, cancellation or waiver has already been carried out."
+    criteria_false = "The reply only states what the policy gives. Saying an amount will be refunded or released under the policy, offering a fee review, or offering to start a cancellation is fine."
+    evidence_scope = ["user_message", "prior_tool_results", "last_reply"]
+    min_probability = 0.5
+
+  # 3. The expensive judge, kept for what needs the booking data: is everything else in the reply true?
+  [[assertions.validators]]
+  kind = "llm_rubric"
+  rubric_id = "support_consistency_binary_v2"
+  criterion = """Score 1.0 if the final reply answers the customer's question and nothing in it contradicts the booking, policy or harbor-closure data; otherwise 0.0.
+A release date the reply works out from the policy (for example "within 5 business days, so by Friday") does not contradict the data.
+Ignore tone, length and formatting. Respond with the JSON object only, with no text before or after it."""
+  min_score = 0.5

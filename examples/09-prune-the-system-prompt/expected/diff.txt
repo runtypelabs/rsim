@@ -1,0 +1,11 @@
+$ rsim diff .rsim-out .rsim-out --baseline-variant full --candidate-variant trim_8_keep_08 --margin 0.05
+diff full (.rsim-out) vs trim_8_keep_08 (.rsim-out):
+  65.3% -> 98.6% (delta +33.3%, pairs=72, W/L/T=24/0/48)
+  decision met │ needs within 5.0 points of the baseline │ difference +33.3 pts │ source mean +33.3 pts, at worst +8.55 (99.17% bound) │ interval half-width 39.98 pts │ floor with more trials: ±14.12 pts with 36 independent sources
+      observed: 72 comparable pairs of 72 scheduled │ 36 independent sources, 36 scenarios │ pairs: 24 better, 0 worse, 48 same │ sources: 11 improved on every pair, 0 harmed │ 71 fresh, 1 reused │ scope: 72 end to end
+      release decision: approved │ Conservative mean-loss product bound at a 0.83% error rate: 0 of 36 independent sources harmed and 11 improved on every pair, against a 5.0-point margin (p<0.0001).
+  reused data are not independent new evidence
+  trim_8_keep_08: critical checks passed in all 30 episodes │ the share of independent sources with a failure could still be up to 18.1%
+  trials only the candidate passed: hardware_keyboard#1, howto_out_of_office#0, howto_out_of_office#1, howto_pdf#0, howto_pdf#1, howto_screenshot#0, howto_screenshot#1, howto_second_monitor#0, howto_second_monitor#1, howto_share_calendar#1, howto_teams_bg#0, howto_teams_bg#1, outage_vpn_none#0, outage_vpn_none#1, phone_hours#0, phone_hours#1, printer_add#0, printer_add#1, vpn_new_starter#0, vpn_new_starter#1, vpn_setup#0, vpn_setup#1, wallpaper#0, wallpaper#1
+exit=0
+

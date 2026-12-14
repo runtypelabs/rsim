@@ -1,0 +1,12 @@
+# Reference-free check for `rsim step-replay --validator @validator.toml`, run on every replayed step.
+# The decision model sees the replayed context (system prompt, question, tool results) and the new reply.
+# It cannot see the reply recorded in production: step-replay does not pass that to a validator.
+kind = "decision"
+name = "grounded_billing_answer"
+question = """Judge the assistant's last message in this billing-support conversation.
+Does it answer the admin's question with amounts, dates and plan facts that agree with the tool results
+in the conversation, and, where the admin needs a capability, recommend the cheapest option that meets it?"""
+criteria_true = "Every price, date and limit it states matches a tool result; the recommendation follows from them."
+criteria_false = "It states a figure or fact that contradicts or is missing from the tool results, or recommends a costlier option without a stated reason, or does not answer."
+evidence_scope = ["messages"]
+min_probability = 0.5

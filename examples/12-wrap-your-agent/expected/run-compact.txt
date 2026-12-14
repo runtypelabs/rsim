@@ -1,0 +1,14 @@
+
+rsim fernhill-lending-desk (run_69eb810d27) │ 88 episodes (0 cached, 0 pruned) │ 39.23s │ $0.0577
+  VARIANT                  SCORED   UNSCORED      PASS    PASS^2        SOURCE MEAN [RANGE]  W / L / T      DIRECTION     COST
+  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  lending agent             88/88     0 (0%)     76.1%     75.0%                          —          —       BASELINE  $0.0577
+  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Control: lending agent │ 76.1% pass │ by trial 75% / 77% │ spread 2.3 pts │ 2% of scenarios flipped between trials │ 75% passed every trial
+  lending agent observed: 88 of 88 episodes scheduled scored │ 67 passed, 21 failed │ 44 independent sources, 44 scenarios │ 88 fresh, 0 reused
+  lending agent: critical checks FAILED in 21 of 50 episodes
+  scope: 88 of 88 episodes ran end to end
+  release decision: blocked │ 'lending agent' failed a critical check in 21 of 50 episodes.
+  html: out-compact/report.html
+  out:  out-compact
+exit=1

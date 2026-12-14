@@ -1,0 +1,51 @@
+{
+  "name": "Recorded order support",
+  "trials": 1,
+  "concurrency": 1,
+  "llm": {
+    "kind": "mock",
+    "base_latency_ms": 0,
+    "jitter_ms": 0,
+    "rules": [
+      { "user_contains": "ORD-123", "unless_tool_called": "lookup_order", "call_tool": "lookup_order", "tool_args": { "order_id": "ORD-123" } },
+      { "user_contains": "ORD-456", "unless_tool_called": "lookup_order", "call_tool": "lookup_order", "tool_args": { "order_id": "ORD-456" } },
+      { "user_contains": "Refund", "unless_tool_called": "issue_refund", "call_tool": "issue_refund" },
+      { "reply": "Finished checking the order." }
+    ]
+  },
+  "world": {
+    "tools": [
+      { "name": "lookup_order", "description": "Look up an order", "mode": "recorded", "input_schema": { "type": "object" } },
+      { "name": "issue_refund", "description": "Acknowledge a refund", "mode": "static", "input_schema": { "type": "object" }, "response": { "ok": true } }
+    ]
+  },
+  "variants": [{ "id": "baseline", "name": "Support agent", "system_prompt": "Help with orders." }],
+  "scenarios": [
+    {
+      "id": "refund",
+      "name": "Refund with a substituted lookup",
+      "persona": "Customer",
+      "goal": "Refund an order",
+      "opening_message": "Refund order ORD-123.",
+      "trace_seed": {
+        "id": "refund",
+        "recordedToolCalls": [
+          {
+            "callIndex": 0,
+            "toolName": "lookup_order",
+            "input": { "order_id": "ORD-999" },
+            "output": { "status": "delivered" }
+          }
+        ]
+      }
+    },
+    {
+      "id": "missing",
+      "name": "Order with no recorded lookup",
+      "persona": "Customer",
+      "goal": "Find an order",
+      "opening_message": "Check order ORD-456.",
+      "trace_seed": { "id": "missing" }
+    }
+  ]
+}

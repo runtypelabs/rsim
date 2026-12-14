@@ -1,0 +1,10 @@
+step-replay model=anthropic/claude-haiku-5.5 compared=202/217 matched=92 (tools_exact=92/141 tool_names=92/141 replies=60 exact_reply=0) invalid=13 skipped=2 empty_seeds=0 cost=$1.9082
+  scope: step agreement │ each next action was regenerated from a recorded history │ agreement with the recording is not correctness, and a full run may never reach these states
+  Exact next-action drift only (ordered tool calls and arguments or literal reply text), not a quality grade.
+  stability (2 samples/step): mean_modal_share=78.2% unstable_steps=88/202 (43.6% flipped)
+  Exact matches to the recording (202 paired steps, all draws): candidate=45.5% baseline(anthropic/claude-sonnet-5.5)=65.8%
+  insufficient evidence │ needs within 5.0 points of the baseline │ difference -20.3 pts, exploratory interval at worst -25.57 │ interval half-width 6.13 pts │ estimated floor with more trials: ±3.54 pts with 72 independent sources
+      observed: 404 comparable pairs schedule unknown │ 72 independent sources, 202 scenarios │ pairs: 6 better, 88 worse, 310 same │ sources: 0 improved on every pair, 45 harmed │ fresh or reused unknown
+      release: abstained │ Step agreement cannot approve a release: each action was regenerated from a recorded history, so it shows agreement with the recording, not a correct outcome or a full run. Exact binomial harm-incidence test at a 5.00% error rate: 45 of 72 independent sources harmed and 0 improved on every pair, against a 5.0-point margin (p=1.0000). Approval needs at most 0 harmed of 72 sources.
+      next: Add scenarios to reach 90 independent sources at the current average cases per source, with 1 trial per new case. That is 102 more episodes, a planning estimate with an 80% chance of narrowing it enough if the true difference is -20.3 points. Approval still needs the release rule.
+exit=2

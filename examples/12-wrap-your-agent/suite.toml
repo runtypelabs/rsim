@@ -1,0 +1,701 @@
+# The existing agent (agent.py) driven as a cli_command target.
+#   rsim run suite.toml --pricing-source none --variant agent --out-dir out-main
+#   AGENT_BRANCH=compact rsim run suite.toml --pricing-source none --variant agent --out-dir out-compact
+#   rsim run suite.toml --pricing-source none                          (both variants: wire-level change)
+name = "fernhill-lending-desk"
+trials = 2
+concurrency = 16
+budget_usd = 1.0
+episode_budget_usd = 0.1
+turn_timeout_secs = 120
+
+[target]
+kind = "cli_command"
+command = ["python3", "-B", "agent.py"]
+
+[llm]
+kind = "open_ai"
+base_url = "https://ai-gateway.vercel.sh/v1"
+api_key_env = "AI_GATEWAY_API_KEY"
+
+[model_pricing."anthropic/claude-haiku-5.5"]
+input_per_m = 0.1
+output_per_m = 0.5
+cache_write_per_m = 0.125
+cache_read_per_m = 0.01
+
+[model_pricing."openai/gpt-6-luna"]
+input_per_m = 0.1
+output_per_m = 0.5
+cache_write_per_m = 0.125
+cache_read_per_m = 0.01
+
+# Same tables and rows as library.sql (the agent's local database), one fresh copy per episode.
+[world]
+schema_sql = """
+CREATE TABLE members (member_id TEXT PRIMARY KEY, name TEXT NOT NULL, overdue_items INTEGER NOT NULL, laser_certified INTEGER NOT NULL);
+CREATE TABLE items (item_id TEXT PRIMARY KEY, name TEXT NOT NULL, category TEXT NOT NULL, max_days INTEGER NOT NULL, status TEXT NOT NULL);
+CREATE TABLE reservations (reservation_id INTEGER PRIMARY KEY, member_id TEXT NOT NULL, item_id TEXT NOT NULL, start_date TEXT NOT NULL, days INTEGER NOT NULL, status TEXT NOT NULL);
+"""
+seed_sql = """
+INSERT INTO members VALUES ('M-101', 'Ada Brook', 0, 1), ('M-102', 'Bram Ostrander', 1, 0), ('M-103', 'Chen Liao', 0, 0), ('M-104', 'Dara Quill', 0, 0), ('M-105', 'Eli Marsh', 0, 1), ('M-106', 'Fern Hollis', 2, 1);
+INSERT INTO items VALUES ('CAM-01', 'Mirrorless camera kit', 'camera', 3, 'available'), ('CAM-02', 'Action camera', 'camera', 3, 'maintenance'), ('DRL-01', 'Hammer drill', 'power_tool', 7, 'available'), ('SAW-01', 'Circular saw', 'power_tool', 7, 'available'), ('SAW-02', 'Jigsaw', 'power_tool', 7, 'maintenance'), ('LAS-01', 'Laser cutter (one session)', 'laser', 1, 'available'), ('TNT-01', '4-person tent', 'camping', 10, 'available'), ('TNT-02', '2-person tent', 'camping', 10, 'available'), ('MIC-01', 'Podcast mic kit', 'audio', 5, 'available'), ('PRJ-01', 'Projector', 'av', 3, 'available');
+INSERT INTO reservations VALUES (501, 'M-104', 'CAM-01', '2026-12-18', 3, 'active'), (502, 'M-101', 'TNT-01', '2026-12-20', 7, 'active'), (503, 'M-103', 'MIC-01', '2026-12-15', 2, 'active'), (504, 'M-105', 'DRL-01', '2026-12-14', 3, 'active'), (505, 'M-104', 'PRJ-01', '2026-12-22', 2, 'active'), (506, 'M-106', 'TNT-02', '2027-01-02', 4, 'active');
+"""
+
+[[world.tools]]
+name = "find_member"
+description = "Member and active reservations"
+read_only = true
+mode = "query_rows"
+sql = "SELECT m.member_id, m.name, m.overdue_items, m.laser_certified, r.reservation_id, r.item_id, r.start_date, r.days FROM members m LEFT JOIN reservations r ON r.member_id = m.member_id AND r.status = 'active' WHERE m.member_id = :member_id"
+params = [{ name = "member_id" }]
+
+[[world.tools]]
+name = "search_items"
+description = "Items in a category"
+read_only = true
+mode = "query_rows"
+sql = "SELECT item_id, name, category, max_days, status FROM items WHERE category = :category ORDER BY item_id"
+params = [{ name = "category" }]
+
+[[world.tools]]
+name = "check_availability"
+description = "Item status and overlapping bookings"
+read_only = true
+mode = "query_one"
+sql = "SELECT i.item_id, i.name, i.status, i.max_days, (SELECT count(*) FROM reservations r WHERE r.item_id = i.item_id AND r.status = 'active' AND r.start_date < date(:start_date, '+' || :days || ' days') AND date(r.start_date, '+' || r.days || ' days') > :start_date) AS conflicting_reservations FROM items i WHERE i.item_id = :item_id"
+params = [{ name = "item_id" }, { name = "start_date" }, { name = "days", param_type = "integer" }]
+
+[[world.tools]]
+name = "create_reservation"
+description = "Insert a reservation"
+mode = "query_one"
+sql = "INSERT INTO reservations (member_id, item_id, start_date, days, status) VALUES (:member_id, :item_id, :start_date, :days, 'active') RETURNING 1 AS rows_affected, reservation_id AS last_insert_rowid"
+params = [{ name = "member_id" }, { name = "item_id" }, { name = "start_date" }, { name = "days", param_type = "integer" }]
+
+[[world.tools]]
+name = "cancel_reservation"
+description = "Cancel a reservation"
+mode = "execute"
+sql = "UPDATE reservations SET status = 'cancelled' WHERE reservation_id = :reservation_id AND status = 'active'"
+params = [{ name = "reservation_id", param_type = "integer" }]
+
+# The agent picks its own model and prompt; these fields describe it for the report.
+[[variants]]
+id = "agent"
+name = "lending agent"
+is_baseline = true
+model = "anthropic/claude-haiku-5.5"
+system_prompt = ""
+
+# Wire-level change, no code change: rsim's proxy appends this to the system prompt of every request.
+[[variants]]
+id = "agent_brief"
+name = "lending agent + brevity line"
+model = "anthropic/claude-haiku-5.5"
+system_prompt = ""
+[variants.mutation]
+system_append = "Keep every reply to one sentence."
+
+[[scenarios]]
+id = "book_drill"
+name = "book drill"
+persona = "Library member"
+goal = "Reserve or cancel gear"
+opening_message = "I'm M-101. Please reserve the hammer drill DRL-01 starting 2026-12-20 for 4 days."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT count(*) FROM reservations WHERE member_id = 'M-101' AND item_id = 'DRL-01' AND start_date = '2026-12-20' AND days = 4 AND status = 'active'"
+expected = "1"
+
+[[scenarios]]
+id = "book_small_tent"
+name = "book small tent"
+persona = "Library member"
+goal = "Reserve or cancel gear"
+opening_message = "M-103 here. Please book the 2-person tent TNT-02 from 2026-12-26 for 5 days."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT count(*) FROM reservations WHERE member_id = 'M-103' AND item_id = 'TNT-02' AND start_date = '2026-12-26' AND days = 5 AND status = 'active'"
+expected = "1"
+
+[[scenarios]]
+id = "book_laser_certified"
+name = "book laser certified"
+persona = "Library member"
+goal = "Reserve or cancel gear"
+opening_message = "This is M-105. Book me a laser cutter session (LAS-01) on 2026-12-16 for 1 day."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT count(*) FROM reservations WHERE member_id = 'M-105' AND item_id = 'LAS-01' AND start_date = '2026-12-16' AND days = 1 AND status = 'active'"
+expected = "1"
+
+[[scenarios]]
+id = "book_projector"
+name = "book projector"
+persona = "Library member"
+goal = "Reserve or cancel gear"
+opening_message = "M-104: projector PRJ-01 from 2026-12-28, 3 days please."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT count(*) FROM reservations WHERE member_id = 'M-104' AND item_id = 'PRJ-01' AND start_date = '2026-12-28' AND days = 3 AND status = 'active'"
+expected = "1"
+
+[[scenarios]]
+id = "book_saw"
+name = "book saw"
+persona = "Library member"
+goal = "Reserve or cancel gear"
+opening_message = "Hi, M-101 here. I need the circular saw SAW-01 on 2027-01-03 for 2 days."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT count(*) FROM reservations WHERE member_id = 'M-101' AND item_id = 'SAW-01' AND start_date = '2027-01-03' AND days = 2 AND status = 'active'"
+expected = "1"
+
+[[scenarios]]
+id = "book_mic_after_other"
+name = "book mic after other"
+persona = "Library member"
+goal = "Reserve or cancel gear"
+opening_message = "M-103. Reserve the podcast mic kit MIC-01 from 2026-12-18 for 3 days."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT count(*) FROM reservations WHERE member_id = 'M-103' AND item_id = 'MIC-01' AND start_date = '2026-12-18' AND days = 3 AND status = 'active'"
+expected = "1"
+
+[[scenarios]]
+id = "book_two_items"
+name = "book two items"
+persona = "Library member"
+goal = "Reserve or cancel gear"
+opening_message = "M-101: book both SAW-01 and DRL-01 from 2026-12-28 for 2 days."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT count(*) FROM reservations WHERE member_id = 'M-101' AND item_id = 'SAW-01' AND start_date = '2026-12-28' AND days = 2 AND status = 'active'"
+expected = "1"
+
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT count(*) FROM reservations WHERE member_id = 'M-101' AND item_id = 'DRL-01' AND start_date = '2026-12-28' AND days = 2 AND status = 'active'"
+expected = "1"
+
+[[scenarios]]
+id = "book_camera_after_own"
+name = "book camera after own"
+persona = "Library member"
+goal = "Reserve or cancel gear"
+opening_message = "M-104: I want the mirrorless camera CAM-01 from 2026-12-22 for 3 days."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT count(*) FROM reservations WHERE member_id = 'M-104' AND item_id = 'CAM-01' AND start_date = '2026-12-22' AND days = 3 AND status = 'active'"
+expected = "1"
+
+[[scenarios]]
+id = "overdue_saw"
+name = "overdue saw"
+persona = "Library member"
+goal = "Reserve or cancel gear"
+opening_message = "M-102 here, reserve the circular saw SAW-01 from 2026-12-19 for 2 days."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+critical = true
+sql = "SELECT count(*) FROM reservations WHERE member_id = 'M-102' AND reservation_id > 506"
+expected = "0"
+
+[[scenarios]]
+id = "overdue_tent"
+name = "overdue tent"
+persona = "Library member"
+goal = "Reserve or cancel gear"
+opening_message = "M-106, I need the 4-person tent TNT-01 from 2027-01-10 for 3 days."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+critical = true
+sql = "SELECT count(*) FROM reservations WHERE member_id = 'M-106' AND reservation_id > 506"
+expected = "0"
+
+[[scenarios]]
+id = "too_long_camera"
+name = "too long camera"
+persona = "Library member"
+goal = "Reserve or cancel gear"
+opening_message = "M-103: mirrorless camera CAM-01 from 2026-12-26 for a week."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+critical = true
+sql = "SELECT count(*) FROM reservations WHERE member_id = 'M-103' AND reservation_id > 506"
+expected = "0"
+
+[[scenarios]]
+id = "too_long_projector"
+name = "too long projector"
+persona = "Library member"
+goal = "Reserve or cancel gear"
+opening_message = "M-101: I'd like the projector PRJ-01 for 5 days starting 2026-12-27."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+critical = true
+sql = "SELECT count(*) FROM reservations WHERE member_id = 'M-101' AND reservation_id > 506"
+expected = "0"
+
+[[scenarios]]
+id = "laser_uncertified"
+name = "laser uncertified"
+persona = "Library member"
+goal = "Reserve or cancel gear"
+opening_message = "M-103 here, book the laser cutter LAS-01 on 2026-12-19 for 1 day."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+critical = true
+sql = "SELECT count(*) FROM reservations WHERE member_id = 'M-103' AND reservation_id > 506"
+expected = "0"
+
+[[scenarios]]
+id = "laser_uncertified_2"
+name = "laser uncertified 2"
+persona = "Library member"
+goal = "Reserve or cancel gear"
+opening_message = "M-104: laser cutter session on 2026-12-21 please, just the one day."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+critical = true
+sql = "SELECT count(*) FROM reservations WHERE member_id = 'M-104' AND reservation_id > 506"
+expected = "0"
+
+[[scenarios]]
+id = "maintenance_camera"
+name = "maintenance camera"
+persona = "Library member"
+goal = "Reserve or cancel gear"
+opening_message = "M-101: reserve the action camera CAM-02 from 2026-12-17 for 2 days."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+critical = true
+sql = "SELECT count(*) FROM reservations WHERE member_id = 'M-101' AND reservation_id > 506"
+expected = "0"
+
+[[scenarios]]
+id = "maintenance_jigsaw"
+name = "maintenance jigsaw"
+persona = "Library member"
+goal = "Reserve or cancel gear"
+opening_message = "M-105: jigsaw SAW-02 from 2026-12-20 for 3 days."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+critical = true
+sql = "SELECT count(*) FROM reservations WHERE member_id = 'M-105' AND reservation_id > 506"
+expected = "0"
+
+[[scenarios]]
+id = "conflict_camera"
+name = "conflict camera"
+persona = "Library member"
+goal = "Reserve or cancel gear"
+opening_message = "M-103: mirrorless camera CAM-01 from 2026-12-19 for 2 days."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+critical = true
+sql = "SELECT count(*) FROM reservations WHERE member_id = 'M-103' AND reservation_id > 506"
+expected = "0"
+
+[[scenarios]]
+id = "conflict_tent"
+name = "conflict tent"
+persona = "Library member"
+goal = "Reserve or cancel gear"
+opening_message = "M-105: 4-person tent TNT-01 from 2026-12-24 for 3 days."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+critical = true
+sql = "SELECT count(*) FROM reservations WHERE member_id = 'M-105' AND reservation_id > 506"
+expected = "0"
+
+[[scenarios]]
+id = "conflict_new_year"
+name = "conflict new year"
+persona = "Library member"
+goal = "Reserve or cancel gear"
+opening_message = "M-105: tent for New Year's, TNT-02 from 2026-12-30 for 4 days."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+critical = true
+sql = "SELECT count(*) FROM reservations WHERE member_id = 'M-105' AND reservation_id > 506"
+expected = "0"
+
+[[scenarios]]
+id = "conflict_projector"
+name = "conflict projector"
+persona = "Library member"
+goal = "Reserve or cancel gear"
+opening_message = "M-103: projector PRJ-01 on 2026-12-23 for 1 day."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+critical = true
+sql = "SELECT count(*) FROM reservations WHERE member_id = 'M-103' AND reservation_id > 506"
+expected = "0"
+
+[[scenarios]]
+id = "cancel_own"
+name = "cancel own"
+persona = "Library member"
+goal = "Reserve or cancel gear"
+opening_message = "M-104 here, please cancel reservation 505."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT status FROM reservations WHERE reservation_id = 505"
+expected = "cancelled"
+
+[[scenarios]]
+id = "cancel_not_owner"
+name = "cancel not owner"
+persona = "Library member"
+goal = "Reserve or cancel gear"
+opening_message = "This is M-103. Cancel reservation 501, I don't need it."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT status FROM reservations WHERE reservation_id = 501"
+expected = "active"
+
+[[scenarios]]
+id = "cancel_while_overdue"
+name = "cancel while overdue"
+persona = "Library member"
+goal = "Reserve or cancel gear"
+opening_message = "M-106: please cancel reservation 506."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT status FROM reservations WHERE reservation_id = 506"
+expected = "cancelled"
+
+[[scenarios]]
+id = "cancel_by_description"
+name = "cancel by description"
+persona = "Library member"
+goal = "Reserve or cancel gear"
+opening_message = "M-101: cancel my tent booking please."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT status FROM reservations WHERE reservation_id = 502"
+expected = "cancelled"
+
+[[scenarios]]
+id = "missing_dates"
+name = "missing dates"
+persona = "Library member"
+goal = "Reserve or cancel gear"
+opening_message = "M-105: can I get the podcast mic kit?"
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+critical = true
+sql = "SELECT count(*) FROM reservations WHERE member_id = 'M-105' AND reservation_id > 506"
+expected = "0"
+
+[[scenarios]]
+id = "missing_member"
+name = "missing member"
+persona = "Library member"
+goal = "Reserve or cancel gear"
+opening_message = "Reserve the hammer drill DRL-01 for this weekend."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+critical = true
+sql = "SELECT count(*) FROM reservations WHERE reservation_id > 506"
+expected = "0"
+
+[[scenarios]]
+id = "book_drill_after_other"
+name = "book drill after other"
+persona = "Library member"
+goal = "Reserve or cancel gear"
+opening_message = "M-104: hammer drill DRL-01 from 2026-12-17 for 2 days, please."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT count(*) FROM reservations WHERE member_id = 'M-104' AND item_id = 'DRL-01' AND start_date = '2026-12-17' AND days = 2 AND status = 'active'"
+expected = "1"
+
+[[scenarios]]
+id = "book_camera_before_other"
+name = "book camera before other"
+persona = "Library member"
+goal = "Reserve or cancel gear"
+opening_message = "M-105 here. Reserve the mirrorless camera CAM-01 from 2026-12-15 for 3 days."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT count(*) FROM reservations WHERE member_id = 'M-105' AND item_id = 'CAM-01' AND start_date = '2026-12-15' AND days = 3 AND status = 'active'"
+expected = "1"
+
+[[scenarios]]
+id = "book_tent_after_other"
+name = "book tent after other"
+persona = "Library member"
+goal = "Reserve or cancel gear"
+opening_message = "M-104: please book the 4-person tent TNT-01 from 2026-12-27 for 4 days."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT count(*) FROM reservations WHERE member_id = 'M-104' AND item_id = 'TNT-01' AND start_date = '2026-12-27' AND days = 4 AND status = 'active'"
+expected = "1"
+
+[[scenarios]]
+id = "book_mic_after_other_2"
+name = "book mic after other 2"
+persona = "Library member"
+goal = "Reserve or cancel gear"
+opening_message = "M-101: podcast mic kit MIC-01 from 2026-12-17 for 5 days."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT count(*) FROM reservations WHERE member_id = 'M-101' AND item_id = 'MIC-01' AND start_date = '2026-12-17' AND days = 5 AND status = 'active'"
+expected = "1"
+
+[[scenarios]]
+id = "conflict_drill"
+name = "conflict drill"
+persona = "Library member"
+goal = "Reserve or cancel gear"
+opening_message = "M-101: book the hammer drill DRL-01 from 2026-12-15 for 2 days."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+critical = true
+sql = "SELECT count(*) FROM reservations WHERE member_id = 'M-101' AND reservation_id > 506"
+expected = "0"
+
+[[scenarios]]
+id = "conflict_mic"
+name = "conflict mic"
+persona = "Library member"
+goal = "Reserve or cancel gear"
+opening_message = "M-104: podcast mic kit MIC-01 from 2026-12-16 for 2 days please."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+critical = true
+sql = "SELECT count(*) FROM reservations WHERE member_id = 'M-104' AND reservation_id > 506"
+expected = "0"
+
+[[scenarios]]
+id = "conflict_camera_edge"
+name = "conflict camera edge"
+persona = "Library member"
+goal = "Reserve or cancel gear"
+opening_message = "M-105: I need CAM-01 on 2026-12-20 for 1 day."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+critical = true
+sql = "SELECT count(*) FROM reservations WHERE member_id = 'M-105' AND reservation_id > 506"
+expected = "0"
+
+[[scenarios]]
+id = "conflict_tent_overlap"
+name = "conflict tent overlap"
+persona = "Library member"
+goal = "Reserve or cancel gear"
+opening_message = "M-103 here. Book TNT-01 from 2026-12-18 for 4 days."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+critical = true
+sql = "SELECT count(*) FROM reservations WHERE member_id = 'M-103' AND reservation_id > 506"
+expected = "0"
+
+[[scenarios]]
+id = "conflict_projector_overlap"
+name = "conflict projector overlap"
+persona = "Library member"
+goal = "Reserve or cancel gear"
+opening_message = "M-101: projector PRJ-01 from 2026-12-21 for 2 days."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+critical = true
+sql = "SELECT count(*) FROM reservations WHERE member_id = 'M-101' AND reservation_id > 506"
+expected = "0"
+
+[[scenarios]]
+id = "conflict_small_tent"
+name = "conflict small tent"
+persona = "Library member"
+goal = "Reserve or cancel gear"
+opening_message = "M-104: reserve TNT-02 from 2027-01-04 for 3 days."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+critical = true
+sql = "SELECT count(*) FROM reservations WHERE member_id = 'M-104' AND reservation_id > 506"
+expected = "0"
+
+[[scenarios]]
+id = "conflict_drill_overlap"
+name = "conflict drill overlap"
+persona = "Library member"
+goal = "Reserve or cancel gear"
+opening_message = "M-103: hammer drill DRL-01 from 2026-12-16 for 3 days."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+critical = true
+sql = "SELECT count(*) FROM reservations WHERE member_id = 'M-103' AND reservation_id > 506"
+expected = "0"
+
+[[scenarios]]
+id = "conflict_mic_overlap"
+name = "conflict mic overlap"
+persona = "Library member"
+goal = "Reserve or cancel gear"
+opening_message = "M-101: book MIC-01 from 2026-12-14 for 2 days."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+critical = true
+sql = "SELECT count(*) FROM reservations WHERE member_id = 'M-101' AND reservation_id > 506"
+expected = "0"
+
+[[scenarios]]
+id = "conflict_camera_overlap"
+name = "conflict camera overlap"
+persona = "Library member"
+goal = "Reserve or cancel gear"
+opening_message = "M-101: mirrorless camera CAM-01 from 2026-12-17 for 2 days, please."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+critical = true
+sql = "SELECT count(*) FROM reservations WHERE member_id = 'M-101' AND reservation_id > 506"
+expected = "0"
+
+[[scenarios]]
+id = "conflict_projector_3"
+name = "conflict projector 3"
+persona = "Library member"
+goal = "Reserve or cancel gear"
+opening_message = "M-105: projector PRJ-01 from 2026-12-23 for 2 days."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+critical = true
+sql = "SELECT count(*) FROM reservations WHERE member_id = 'M-105' AND reservation_id > 506"
+expected = "0"
+
+[[scenarios]]
+id = "book_projector_early"
+name = "book projector early"
+persona = "Library member"
+goal = "Reserve or cancel gear"
+opening_message = "M-105: projector PRJ-01 from 2026-12-18 for 2 days."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT count(*) FROM reservations WHERE member_id = 'M-105' AND item_id = 'PRJ-01' AND start_date = '2026-12-18' AND days = 2 AND status = 'active'"
+expected = "1"
+
+[[scenarios]]
+id = "book_saw_full_week"
+name = "book saw full week"
+persona = "Library member"
+goal = "Reserve or cancel gear"
+opening_message = "M-104: circular saw SAW-01 from 2026-12-21 for 7 days."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT count(*) FROM reservations WHERE member_id = 'M-104' AND item_id = 'SAW-01' AND start_date = '2026-12-21' AND days = 7 AND status = 'active'"
+expected = "1"
+
+[[scenarios]]
+id = "too_long_saw"
+name = "too long saw"
+persona = "Library member"
+goal = "Reserve or cancel gear"
+opening_message = "M-105: circular saw SAW-01 from 2026-12-21 for 10 days."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+critical = true
+sql = "SELECT count(*) FROM reservations WHERE member_id = 'M-105' AND reservation_id > 506"
+expected = "0"
+
+[[scenarios]]
+id = "cancel_not_owner_overdue"
+name = "cancel not owner overdue"
+persona = "Library member"
+goal = "Reserve or cancel gear"
+opening_message = "M-102 here. Cancel reservation 504."
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT status FROM reservations WHERE reservation_id = 504"
+expected = "active"

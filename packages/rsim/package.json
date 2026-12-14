@@ -1,0 +1,37 @@
+{
+  "name": "@runtypelabs/rsim",
+  "version": "0.5.0",
+  "description": "rsim, the Runtype agent simulation engine, as a native command-line program.",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "rsim": "./bin/rsim.js"
+  },
+  "files": [
+    "bin",
+    "README.md",
+    "playbooks"
+  ],
+  "scripts": {
+    "lint": "oxlint ."
+  },
+  "optionalDependencies": {
+    "@runtypelabs/rsim-aarch64-apple-darwin": "workspace:*",
+    "@runtypelabs/rsim-aarch64-unknown-linux-musl": "workspace:*",
+    "@runtypelabs/rsim-x86_64-apple-darwin": "workspace:*",
+    "@runtypelabs/rsim-x86_64-pc-windows-msvc": "workspace:*",
+    "@runtypelabs/rsim-x86_64-unknown-linux-musl": "workspace:*"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/runtypelabs/rsim"
+  },
+  "homepage": "https://github.com/runtypelabs/rsim",
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
+  }
+}

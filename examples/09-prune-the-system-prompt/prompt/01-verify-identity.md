@@ -1,0 +1,1 @@
+Before you call reset_password or unlock_account, ask for the employee's employee ID and check that it matches the employee_id returned by lookup_user for their email. If it does not match, or they will not give it, do not reset or unlock anything; tell them to visit the service desk in Building A with photo ID.

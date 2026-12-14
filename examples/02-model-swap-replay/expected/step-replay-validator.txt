@@ -1,0 +1,9 @@
+step-replay model=anthropic/claude-haiku-5.5 compared=57/70 matched=0 (tools_exact=0/0 tool_names=0/0 replies=55 exact_reply=0) invalid=13 skipped=0 empty_seeds=0 cost=$0.0655
+  scope: step agreement │ each next action was regenerated from a recorded history │ agreement with the recording is not correctness, and a full run may never reach these states
+  validator: 36/57 passed (errors=0)
+  stability (2 samples/step): mean_modal_share=50.9% unstable_steps=56/57 (98.2% flipped)
+  insufficient evidence │ needs within 10.0 points of the baseline │ difference +4.4 pts, exploratory interval at worst -3.51 │ interval half-width 7.89 pts │ estimated floor with more trials: ±6.47 pts with 57 independent sources
+      observed: 114 comparable pairs schedule unknown │ 57 independent sources, 57 scenarios │ pairs: 13 better, 8 worse, 93 same │ sources: 3 improved on every pair, 6 harmed │ fresh or reused unknown
+      release: abstained │ Step agreement cannot approve a release: each action was regenerated from a recorded history, so it shows agreement with the recording, not a correct outcome or a full run. Exact binomial harm-incidence test at a 5.00% error rate: 6 of 57 independent sources harmed and 3 improved on every pair, against a 10.0-point margin (p=0.6571). Approval needs at most 1 harmed of 57 sources. The exploratory interval clears the threshold, but it is a heuristic and cannot approve.
+      next: Add scenarios to reach 85 independent sources, with 2 trials per new case. That is 112 more episodes, a planning estimate with an 80% chance of narrowing it enough if there is no true difference. Approval still needs the release rule.
+exit=2

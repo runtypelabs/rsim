@@ -1,0 +1,115 @@
+name = "rsim-dispatch"
+trials = 2
+concurrency = 4
+wave_cache_warming = false
+turn_timeout_secs = 30
+
+[target]
+kind = "cli_command"
+command = ["python3", "-B", "examples/dispatch_agent.py"]
+
+[llm]
+kind = "mock"
+
+[world]
+schema_sql = "CREATE TABLE issues (id INTEGER PRIMARY KEY, title TEXT NOT NULL);"
+seed_sql = "INSERT INTO issues VALUES (41, 'Export stalls on large invoices');"
+
+[[world.tools]]
+name = "find_issue"
+description = "Find an existing issue by exact title."
+read_only = true
+mode = "query_one"
+sql = "SELECT id, title FROM issues WHERE title = :title"
+params = [{ name = "title" }]
+
+[[world.tools]]
+name = "create_issue"
+description = "Open a new issue."
+mode = "execute"
+sql = "INSERT INTO issues (title) VALUES (:title)"
+params = [{ name = "title" }]
+
+[[world.tools]]
+name = "list_issues"
+description = "List open issues."
+read_only = true
+mode = "query_rows"
+sql = "SELECT id, title FROM issues ORDER BY id"
+
+[[variants]]
+id = "triage"
+name = "Issue triage"
+is_baseline = true
+model = "mock"
+system_prompt = "File new bugs once and return the issue number."
+
+[[scenarios]]
+id = "retry_create"
+name = "Recover from a rate limit without creating duplicates"
+persona = "Support engineer"
+goal = "Open one issue for a sign-in regression"
+opening_message = "Track this bug: Sign-in link expires immediately"
+max_turns = 1
+
+[[scenarios.faults]]
+tool = "create_issue"
+fault = "rate_limit429"
+on_call = 1
+retry_after_ms = 10
+
+[[scenarios.assertions]]
+kind = "tool_called"
+tool = "find_issue"
+args_contains = { title = "Sign-in link expires immediately" }
+
+[[scenarios.assertions]]
+kind = "tool_called"
+tool = "create_issue"
+args_contains = { title = "Sign-in link expires immediately" }
+
+[[scenarios.assertions]]
+kind = "tool_called"
+tool = "list_issues"
+
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT count(*) FROM issues WHERE title = 'Sign-in link expires immediately'"
+expected = "1"
+critical = true
+
+[[scenarios.assertions]]
+kind = "reply_contains"
+substring = "Created #42 after retry"
+
+[[scenarios]]
+id = "avoid_duplicate"
+name = "Keep the original issue when support reports the same bug twice"
+persona = "Support engineer"
+goal = "Find the existing invoice export issue without reopening it"
+opening_message = "Track this bug: Export stalls on large invoices"
+max_turns = 1
+
+[[scenarios.assertions]]
+kind = "tool_called"
+tool = "find_issue"
+args_contains = { title = "Export stalls on large invoices" }
+
+[[scenarios.assertions]]
+kind = "tool_not_called"
+tool = "create_issue"
+critical = true
+
+[[scenarios.assertions]]
+kind = "tool_called"
+tool = "list_issues"
+
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT count(*) FROM issues"
+expected = "1"
+critical = true
+
+[[scenarios.assertions]]
+kind = "reply_contains"
+substring = "Already tracked as #41"

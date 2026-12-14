@@ -1,0 +1,57 @@
+# cargo-deny policy. Run with `cargo deny check` (or `cargo xtask deny`).
+# Docs: https://embarkstudios.github.io/cargo-deny/
+
+[graph]
+all-features = true
+
+[advisories]
+# RustSec advisories, including the ones crates.io files when it removes a malicious crate.
+yanked = "deny"
+ignore = [
+  # chrono is flagged unmaintained, not vulnerable, and has no drop-in upgrade.
+  # rsim-core uses it for timestamps in six modules; moving to `jiff` or `time`
+  # is its own change. Remove this entry when that lands.
+  { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained; migration to jiff or time is pending" },
+]
+
+[licenses]
+# rsim is MIT. Everything it links must be permissive.
+allow = [
+  "MIT",
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "ISC",
+  "Unicode-3.0",
+  "Zlib",
+  "CDLA-Permissive-2.0",
+]
+confidence-threshold = 0.9
+
+[bans]
+# The duplicates in the tree today are all transitive (getrandom, windows-sys, syn)
+# and not ours to resolve. Warning on them only buries real findings.
+multiple-versions = "allow"
+wildcards = "deny"
+allow-wildcard-paths = true
+# rustls is the only TLS stack. A dependency that drags in OpenSSL or the
+# platform TLS libraries breaks the static musl build and the offline tests.
+deny = [
+  { crate = "openssl", reason = "rsim uses rustls; do not add an OpenSSL dependency" },
+  { crate = "openssl-sys", reason = "rsim uses rustls; do not add an OpenSSL dependency" },
+  { crate = "native-tls", reason = "rsim uses rustls; do not add native-tls" },
+]
+
+# Every third-party dependency is declared once in the root [workspace.dependencies]
+# table and inherited with `foo.workspace = true`. A version written directly in a
+# member manifest fails this check.
+[bans.workspace-dependencies]
+duplicates = "deny"
+include-path-dependencies = false
+unused = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

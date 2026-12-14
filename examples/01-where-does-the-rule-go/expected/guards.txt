@@ -1,0 +1,8 @@
+$ rsim guards context/guards.json
+guards: 1 rule(s), valid=true, deadlock_free=true, unreachable=0, issues=0
+exit=0
+
+$ rsim guards context/guards.json --tools lookup_order,issue_refund --traces .rsim-out/episodes.jsonl
+guards: 1 rule(s), valid=true, deadlock_free=true, unreachable=0, issues=0
+  Guards would intercept 8 of 64 traces (3 wrongly blocked passing trace(s) of 55). Use --json for individual results.
+exit=0

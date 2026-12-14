@@ -1,0 +1,40 @@
+[
+  {
+    "id": "independent-calls",
+    "recordedModelCalls": [
+      {
+        "protocol": "openai_chat",
+        "request": {
+          "model": "recorded-model",
+          "messages": [
+            { "role": "system", "content": "Look up orders before answering." },
+            { "role": "user", "content": "Where is ORD-456?" }
+          ],
+          "tools": [{ "type": "function", "function": { "name": "lookup_order", "parameters": { "type": "object", "properties": { "order_id": { "type": "string" } } } } }]
+        },
+        "response": {
+          "choices": [
+            {
+              "finish_reason": "tool_calls",
+              "message": { "role": "assistant", "tool_calls": [{ "id": "recorded-1", "type": "function", "function": { "name": "lookup_order", "arguments": "{\"order_id\":\"ORD-456\"}" } }] }
+            }
+          ]
+        }
+      },
+      {
+        "protocol": "openai_chat",
+        "request": {
+          "model": "recorded-model",
+          "messages": [
+            { "role": "system", "content": "Look up orders before answering." },
+            { "role": "user", "content": "Where is ORD-456?" },
+            { "role": "assistant", "tool_calls": [{ "id": "recorded-1", "type": "function", "function": { "name": "lookup_order", "arguments": "{\"order_id\":\"ORD-456\"}" } }] },
+            { "role": "tool", "tool_call_id": "recorded-1", "content": "{\"status\":\"delivered\"}" }
+          ],
+          "tools": [{ "type": "function", "function": { "name": "lookup_order", "parameters": { "type": "object", "properties": { "order_id": { "type": "string" } } } } }]
+        },
+        "response": { "choices": [{ "finish_reason": "stop", "message": { "role": "assistant", "content": "Your order was delivered." } }] }
+      }
+    ]
+  }
+]

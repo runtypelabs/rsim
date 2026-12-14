@@ -1,0 +1,24 @@
+  plan: 70 scenarios × 2 trials │ unseen loss bound if all pairs tie: 4.19 pts; estimated resolution ±13.09 pts at 80% power if 20% change
+
+rsim quillstack-reply-outcome (run_a648886b3d) │ 280 episodes (0 cached, 0 pruned) │ 28.01s │ $0.9698
+  VARIANT                  SCORED   UNSCORED      PASS    PASS^2  EXPLORATORY RANGE  W / L / T      DIRECTION     COST
+  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  sonnet-5.5 (resampled)  139/140     1 (1%)     93.5%     88.4%                  —          —       BASELINE  $0.9076
+  haiku-5.5               136/140     4 (3%)     87.5%     82.1%     -6% [-13%,+4%]   6/14/116   NOT DETECTED  $0.0622
+  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Control: sonnet-5.5 (resampled) │ 93.5% pass │ by trial 91% / 96% │ spread 4.2 pts │ 10% of scenarios flipped between trials │ 88% passed every trial
+  haiku-5.5 vs sonnet-5.5 (resampled): trials: 6 only haiku-5.5 passed, 14 only baseline passed, 113 both, 3 neither │ clusters: 0 only haiku-5.5, 4 only baseline │ no conclusion (fewer than 10 clusters that changed) │ exploratory range -13% to +4% (69 clusters)
+      tool_calls: mean +0.0500 (interval +0.0071 to +0.1071), median +0.0000 per scenario (5 up, 65 same, 0 down)
+      model_calls: mean +0.0500 (interval +0.0071 to +0.1071), median +0.0000 per scenario (5 up, 65 same, 0 down)
+      cost_usd: mean -0.0060 (interval -0.0065 to -0.0056), median -0.0059 per scenario (0 up, 0 same, 70 down)
+      latency_ms_per_turn: mean -351.0071 (interval -551.9929 to -150.2643), median -290.0000 per scenario (18 up, 0 same, 52 down)
+  sonnet-5.5 (resampled) observed: 139 of 140 episodes scheduled scored │ 130 passed, 9 failed │ 70 independent sources, 70 scenarios │ 140 fresh, 0 reused
+  haiku-5.5: insufficient evidence │ needs within 10.0 points of the baseline │ difference -5.9 pts, exploratory interval at worst -11.94 │ interval half-width 7.40 pts │ estimated floor with more trials: ±4.59 pts with 69 independent sources
+      observed: 136 comparable pairs of 140 scheduled │ 69 independent sources, 69 scenarios │ pairs: 6 better, 14 worse, 116 same │ sources: 0 improved on every pair, 10 harmed │ 136 fresh, 0 reused │ scope: 136 from a recorded state
+      release: abstained │ Exact binomial harm-incidence test at a 5.00% error rate: 10 of 69 independent sources harmed and 0 improved on every pair, against a 10.0-point margin (p=0.9195). Approval needs at most 2 harmed of 69 sources.
+      next: Add scenarios to reach 522 independent sources, with 1 trial per new case. That is 906 more episodes, about $3.12, a planning estimate with an 80% chance of narrowing it enough if the true difference is -5.9 points. Approval still needs the release rule.
+  scope: 280 of 280 episodes started from a recorded state, which shows what a version does from that state, not whether it reaches that state
+  release decision: abstained │ 'haiku-5.5': Exact binomial harm-incidence test at a 5.00% error rate: 10 of 69 independent sources harmed and 0 improved on every pair, against a 10.0-point margin (p=0.9195). Approval needs at most 2 harmed of 69 sources.
+  html: .rsim-out/report.html
+  out:  .rsim-out
+exit=3

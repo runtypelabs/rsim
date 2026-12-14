@@ -1,0 +1,33 @@
+  plan: 18 scenarios × 2 trials │ unseen loss bound if all pairs tie: 21.61 pts; estimated resolution ±30.17 pts at 80% power if 20% change
+
+rsim helpdesk-rule-builder (run_c02f7b578f) │ 108 episodes (0 cached, 0 pruned) │ 232.43s │ $0.6448
+  VARIANT                  SCORED   UNSCORED      PASS    PASS^2        SOURCE MEAN [RANGE]  W / L / T      DIRECTION     COST
+  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  claude-haiku-5.5          36/36     0 (0%)    100.0%    100.0%                          —          —       BASELINE  $0.2234
+  gpt-5-nano                36/36     0 (0%)     91.7%     88.9%     -8% [97.5%: -83%,+20%]     0/3/33   NOT DETECTED  $0.2461
+  mistral-small             36/36     0 (0%)     69.4%     66.7%    -31% [97.5%: -100%,+6%]    0/11/25   NOT DETECTED  $0.1753
+  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Control: claude-haiku-5.5 │ 100.0% pass │ by trial 100% / 100% │ spread 0.0 pts │ 0% of scenarios flipped between trials │ 100% passed every trial
+  gpt-5-nano vs claude-haiku-5.5: trials: 0 only gpt-5-nano passed, 3 only baseline passed, 33 both, 0 neither │ clusters: 0 only gpt-5-nano, 1 only baseline │ no conclusion (fewer than 10 clusters that changed) │ source mean 97.5% confidence range -83% to +20% (18 clusters)
+      tool_calls: mean +0.5833 (interval +0.2222 to +0.9722), median +0.7500 per scenario (10 up, 6 same, 2 down)
+      model_calls: mean +0.3333 (interval +0.0000 to +0.7500), median +0.0000 per scenario (4 up, 13 same, 1 down)
+      cost_usd: mean +0.0003 (interval +0.0001 to +0.0006), median +0.0001 per scenario (11 up, 0 same, 7 down)
+      latency_ms_per_turn: mean +6953.0278 (interval +490.9167 to +12025.0556), median +9109.0000 per scenario (15 up, 0 same, 3 down)
+  mistral-small vs claude-haiku-5.5: trials: 0 only mistral-small passed, 11 only baseline passed, 25 both, 0 neither │ clusters: 0 only mistral-small, 5 only baseline │ no conclusion (fewer than 10 clusters that changed) │ source mean 97.5% confidence range -100% to +6% (18 clusters)
+      tool_calls: mean -0.0833 (interval -0.3611 to +0.1944), median +0.0000 per scenario (2 up, 12 same, 4 down)
+      model_calls: mean +0.3611 (interval +0.0833 to +0.6667), median +0.0000 per scenario (8 up, 9 same, 1 down)
+      cost_usd: mean -0.0006 (interval -0.0006 to -0.0005), median -0.0006 per scenario (0 up, 0 same, 18 down)
+      latency_ms_per_turn: mean -2816.2500 (interval -7519.0278 to +569.6389), median -251.5000 per scenario (7 up, 0 same, 11 down)
+  claude-haiku-5.5 observed: 36 of 36 episodes scheduled scored │ 36 passed, 0 failed │ 18 independent sources, 18 scenarios │ 36 fresh, 0 reused
+  gpt-5-nano: insufficient evidence │ needs better than the baseline │ difference -8.3 pts │ source mean -8.3 pts, at worst -83.43 (98.75% bound) │ interval half-width 51.62 pts │ floor with more trials: ±24.57 pts with 18 independent sources
+      observed: 36 comparable pairs of 36 scheduled │ 18 independent sources, 18 scenarios │ pairs: 0 better, 3 worse, 33 same │ sources: 0 improved on every pair, 2 harmed │ 36 fresh, 0 reused │ scope: 36 end to end
+      release: not requested │ No release decision was requested, so nothing is approved. Exact sign test at a 1.25% error rate: 0 of 18 independent sources improved on every pair against 2 harmed (p=1.0000). Approval needs more sources improved on every pair relative to those harmed (one-sided sign test).
+      next: Add scenarios to reach 110 independent sources, with 1 trial per new case. That is 184 more episodes, about $1.20, a normal-approximation planning estimate with an 80% chance of separating the result from the threshold if the true difference is -8.3 points. The confidence interval and the release rule are stricter, and approval still needs the release rule.
+  mistral-small: insufficient evidence │ needs better than the baseline │ difference -30.6 pts │ source mean -30.6 pts, at worst -100.00 (98.75% bound) │ interval half-width 53.23 pts │ floor with more trials: ±24.57 pts with 18 independent sources
+      observed: 36 comparable pairs of 36 scheduled │ 18 independent sources, 18 scenarios │ pairs: 0 better, 11 worse, 25 same │ sources: 0 improved on every pair, 6 harmed │ 36 fresh, 0 reused │ scope: 36 end to end
+      release: not requested │ No release decision was requested, so nothing is approved. Exact sign test at a 1.25% error rate: 0 of 18 independent sources improved on every pair against 6 harmed (p=1.0000). Approval needs more sources improved on every pair relative to those harmed (one-sided sign test).
+      next: Add scenarios to reach 23 independent sources, with 1 trial per new case. That is 10 more episodes, about $0.06, a normal-approximation planning estimate with an 80% chance of separating the result from the threshold if the true difference is -30.6 points. The confidence interval and the release rule are stricter, and approval still needs the release rule.
+  scope: 108 of 108 episodes ran end to end
+  release decision: not requested │ No release decision was requested. A zero exit status means the run finished and its checks did not regress; it is not approval.
+  html: .rsim-out/report.html
+  out:  .rsim-out

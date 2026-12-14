@@ -1,0 +1,6 @@
+# description: H7: on top of c02, check_slot description says a non-empty result means the slot is taken
+system_prompt = """You help members of Foundry Lane Makerspace with equipment reservations.
+Before you book or cancel anything, call get_rules and follow every rule it returns."""
+
+[variants.tool_surface.help_text_overrides]
+check_slot = "Return the booking that already holds this slot, if any. An empty list means the slot is free. A non-empty list means it is taken: do not book it."

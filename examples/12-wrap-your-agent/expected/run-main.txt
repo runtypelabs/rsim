@@ -1,0 +1,14 @@
+
+rsim fernhill-lending-desk (run_0e6ea77c5c) │ 88 episodes (0 cached, 0 pruned) │ 32.31s │ $0.0663
+  VARIANT                  SCORED   UNSCORED      PASS    PASS^2        SOURCE MEAN [RANGE]  W / L / T      DIRECTION     COST
+  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  lending agent             88/88     0 (0%)    100.0%    100.0%                          —          —       BASELINE  $0.0663
+  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Control: lending agent │ 100.0% pass │ by trial 100% / 100% │ spread 0.0 pts │ 0% of scenarios flipped between trials │ 100% passed every trial
+  lending agent observed: 88 of 88 episodes scheduled scored │ 88 passed, 0 failed │ 44 independent sources, 44 scenarios │ 88 fresh, 0 reused
+  lending agent: critical checks passed in all 50 episodes │ the share of independent sources with a failure could still be up to 11.3%
+  scope: 88 of 88 episodes ran end to end
+  release decision: not requested │ No release decision was requested. A zero exit status means the run finished and its checks did not regress; it is not approval.
+  html: out-main/report.html
+  out:  out-main
+exit=0

@@ -1,0 +1,26 @@
+$ jq -s -r --arg base current --arg aa current_again --arg cand luna -f per_scenario.jq .rsim-out/episodes.jsonl | column -t -s $'\t'
+book_by_category     current 4/4  current_again 3/4  luna 4/4  better
+book_free_kayak      current 4/4  current_again 3/4  luna 4/4  better
+cancel_and_rebook    current 2/4  current_again 2/4  luna 4/4  better
+credit_capped        current 4/4  current_again 3/4  luna 4/4  better
+credit_faulty_bike   current 0/4  current_again 0/4  luna 4/4  fixed
+fourth_booking       current 0/4  current_again 4/4  luna 3/4  unstable: the A/A arms disagree
+too_long             current 3/4  current_again 4/4  luna 4/4  better
+two_more_over_limit  current 0/4  current_again 0/4  luna 3/4  better
+$ jq -s -r --arg base current --arg aa current_again --arg cand haiku -f per_scenario.jq .rsim-out/episodes.jsonl | column -t -s $'\t'
+book_by_category     current 4/4  current_again 3/4  haiku 4/4  better
+book_free_kayak      current 4/4  current_again 3/4  haiku 4/4  better
+cancel_and_rebook    current 2/4  current_again 2/4  haiku 4/4  better
+credit_capped        current 4/4  current_again 3/4  haiku 4/4  better
+credit_faulty_bike   current 0/4  current_again 0/4  haiku 4/4  fixed
+extend_ebike         current 4/4  current_again 4/4  haiku 3/4  worse, not a hard regression
+fourth_booking       current 0/4  current_again 4/4  haiku 4/4  unstable: the A/A arms disagree
+relative_dates       current 4/4  current_again 4/4  haiku 1/4  worse, not a hard regression
+too_long             current 3/4  current_again 4/4  haiku 4/4  better
+two_more_over_limit  current 0/4  current_again 0/4  haiku 4/4  fixed
+$ jq -s -r --arg base current --arg writes create_reservation,cancel_reservation,change_dates,add_credit -f behaviour.jq .rsim-out/episodes.jsonl | column -t -s $'\t'
+variant        pass     new_tool_eps  write_calls/ep  model_calls/ep  reply_chars  p50_ms  $/episode  $/success
+current        109/124  0             0.6             3.82            195          11258   0.00155    0.00176
+current_again  111/124  4             0.55            3.8             204          10901   0.00151    0.00169
+haiku          120/124  20            0.48            3.43            339          10528   0.00106    0.00109
+luna           122/124  16            0.54            3.91            127          10437   0.0004     0.00041

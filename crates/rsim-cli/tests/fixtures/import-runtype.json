@@ -1,0 +1,54 @@
+{
+  "success": true,
+  "data": {
+    "root": {
+      "entry": {
+        "id": "entry_agent",
+        "type": "agent",
+        "executionSessionId": "example-session",
+        "input": [
+          {
+            "role": "user",
+            "content": "Say hello"
+          }
+        ],
+        "output": [
+          {
+            "role": "assistant",
+            "content": "hello"
+          }
+        ]
+      },
+      "children": [
+        {
+          "entry": {
+            "id": "entry_model",
+            "type": "model",
+            "input": {
+              "model": "gpt-example",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": "Say hello"
+                }
+              ],
+              "temperature": 0.25
+            },
+            "output": {
+              "choices": [
+                {
+                  "message": {
+                    "role": "assistant",
+                    "content": "hello"
+                  },
+                  "finish_reason": "stop"
+                }
+              ]
+            }
+          },
+          "children": []
+        }
+      ]
+    }
+  }
+}

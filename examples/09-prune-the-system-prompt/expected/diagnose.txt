@@ -1,0 +1,50 @@
+$ rsim diagnose .rsim-out/packs/full_vpn_setup_t0.simpack.json
+diagnose ep_41cf2604a42b (variant=full scenario=vpn_setup model=anthropic/claude-haiku-5.5 turns=1): ~1699 est. tokens (6795 bytes)
+  observed usage: 5045 input tokens, 0 cache read (0.0%)
+  context boxes:
+    system                   144 tok  (  8.5%, 1 item(s))
+    skills                   906 tok  ( 53.3%, 20 item(s))
+    tool_schemas             492 tok  ( 28.9%, 7 item(s))
+    user_messages             18 tok  (  1.0%, 1 item(s))
+    assistant_messages       114 tok  (  6.7%, 2 item(s))
+    tool_outputs              28 tok  (  1.6%, 1 item(s))
+  kv-cache prefix lint (1 finding(s)):
+    [warning] no_cache_reads_observed: episode sent 5045 input tokens to a live provider with 0 cache_read_tokens; verify cache breakpoints and prefix stability
+exit=0
+
+$ rsim diagnose .rsim-out/packs/full_vpn_setup_t0.simpack.json --ablate --turn 0 --validator @checks/no-ticket.json
+diagnose ep_41cf2604a42b (variant=full scenario=vpn_setup model=anthropic/claude-haiku-5.5 turns=1): ~1699 est. tokens (6795 bytes)
+  observed usage: 5045 input tokens, 0 cache read (0.0%)
+  context boxes:
+    system                   144 tok  (  8.5%, 1 item(s))
+    skills                   906 tok  ( 53.3%, 20 item(s))
+    tool_schemas             492 tok  ( 28.9%, 7 item(s))
+    user_messages             18 tok  (  1.0%, 1 item(s))
+    assistant_messages       114 tok  (  6.7%, 2 item(s))
+    tool_outputs              28 tok  (  1.6%, 1 item(s))
+  kv-cache prefix lint (1 finding(s)):
+    [warning] no_cache_reads_observed: episode sent 5045 input tokens to a live provider with 0 cache_read_tokens; verify cache breakpoints and prefix stability
+  block ablation (turn 0, cost $0.0157, baseline_passed=Some(false)):
+    skill:01-verify-identity harmful          86 tok  action_changed=true flipped=true
+    skill:05-always-ticket harmful          44 tok  action_changed=true flipped=true
+    skill:14-migration-notice harmful          33 tok  action_changed=true flipped=true
+    skill:11-tone    harmful          24 tok  action_changed=true flipped=true
+    skill:03-security-incidents influential      78 tok  action_changed=true flipped=false
+    skill:09-vpn-setup influential      75 tok  action_changed=true flipped=false
+    skill:10-printers influential      72 tok  action_changed=true flipped=false
+    skill:07-outages influential      65 tok  action_changed=true flipped=false
+    system_prompt    influential      58 tok  action_changed=true flipped=false
+    skill:17-hardware influential      56 tok  action_changed=true flipped=false
+    skill:08-access-requests influential      51 tok  action_changed=true flipped=false
+    skill:19-phone-hours influential      47 tok  action_changed=true flipped=false
+    skill:06-mfa-reset influential      46 tok  action_changed=true flipped=false
+    skill:15-no-passwords influential      44 tok  action_changed=true flipped=false
+    skill:02-lookup-user-tool influential      41 tok  action_changed=true flipped=false
+    skill:18-privacy influential      41 tok  action_changed=true flipped=false
+    skill:16-unlock-reset-tools influential      40 tok  action_changed=true flipped=false
+    skill:20-grant-access-tool influential      35 tok  action_changed=true flipped=false
+    skill:13-desktrack influential      34 tok  action_changed=true flipped=false
+    skill:04-brevity influential      31 tok  action_changed=true flipped=false
+    skill:12-spanish influential      19 tok  action_changed=true flipped=false
+  recency probe (skill:20-grant-access-tool): moving `skill:20-grant-access-tool` near the final user turn changed the model's next action
+exit=0

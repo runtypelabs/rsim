@@ -1,0 +1,12 @@
+$ rsim diff .rsim-out .rsim-out --baseline-variant production --candidate-variant fix_a --margin 0.05
+diff production (.rsim-out) vs fix_a (.rsim-out):
+  89.7% -> 77.0% (delta -12.6%, pairs=87, W/L/T=7/18/62)
+  insufficient evidence │ needs within 5.0 points of the baseline │ difference -12.6 pts │ source mean -12.6 pts, at worst -67.62 (97.5% bound) │ interval half-width 54.97 pts │ floor with more trials: ±14.02 pts with 29 independent sources
+      observed: 87 comparable pairs of 87 scheduled │ 29 independent sources, 29 scenarios │ pairs: 7 better, 18 worse, 62 same │ sources: 2 improved on every pair, 6 harmed │ 81 fresh, 6 reused │ scope: 87 end to end
+      release decision: blocked │ A critical check failed in 2 of 42 episodes, which blocks the candidate whatever the comparison shows.
+  reused data are not independent new evidence
+  fix_a: critical checks FAILED in 2 of 42 episodes
+  critical failures: wi_cut_seats#1, wi_cut_seats#2
+  trials only the baseline passed: do_add_seats_q#0, do_add_seats_q#1, do_add_seats_q#2, do_can_you_drop#0, do_can_you_drop#1, do_can_you_drop#2, do_switch_q#0, do_switch_q#1, do_switch_q#2, do_upgrade#0, do_upgrade#1, do_upgrade#2, pause_can_you#0, pause_can_you#1, pause_can_you#2, pause_do#0, pause_do#1, pause_do#2
+  trials only the candidate passed: reported_what_if_14#0, reported_what_if_14#1, reported_what_if_14#2, wi_cut_seats#0, wi_pause_summer#0, wi_pause_summer#1, wi_pause_summer#2
+exit=1

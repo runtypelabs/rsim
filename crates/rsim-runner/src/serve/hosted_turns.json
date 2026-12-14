@@ -1,0 +1,119 @@
+{
+  "request": {
+    "runId": "run_demo",
+    "variantId": "variant_a",
+    "scenarioId": "scenario_a",
+    "trialIndex": 0,
+    "turnIndex": 0,
+    "content": "When does the library open?"
+  },
+  "response": {
+    "runId": "run_demo",
+    "variantId": "variant_a",
+    "scenarioId": "scenario_a",
+    "trialIndex": 0,
+    "turnIndex": 0,
+    "episodeId": "simep_demo",
+    "reply": "The library opens at 9:00.",
+    "messages": [
+      {
+        "role": "assistant",
+        "content": "",
+        "tool_calls": [
+          {
+            "id": "call_a",
+            "type": "function",
+            "function": {
+              "name": "hours",
+              "arguments": "{\"day\":\"Monday\"}"
+            }
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "tool_call_id": "call_a",
+        "content": "{\"opens\":\"09:00\"}"
+      },
+      {
+        "role": "assistant",
+        "content": "The library opens at 9:00."
+      }
+    ],
+    "tool_rounds": 1,
+    "tool_calls": [
+      {
+        "tool": "hours",
+        "args": {
+          "day": "Monday"
+        },
+        "ok": true,
+        "output": {
+          "opens": "09:00"
+        },
+        "exec_us": 1500,
+        "args_matched": true,
+        "replay_source": "recorded",
+        "stubbed": false
+      }
+    ],
+    "usage": [
+      {
+        "model": "example-model",
+        "calls": 2,
+        "input_tokens": 84,
+        "output_tokens": 21,
+        "cache_read_tokens": 11,
+        "cache_write_tokens": 1,
+        "cost_usd": 0.0034
+      }
+    ],
+    "cost_usd": 0.0034,
+    "termination": null,
+    "isolation": "guaranteed",
+    "overlay": false
+  },
+  "secondRequest": {
+    "runId": "run_demo",
+    "variantId": "variant_a",
+    "scenarioId": "scenario_a",
+    "trialIndex": 0,
+    "turnIndex": 1,
+    "content": "And Wednesday?"
+  },
+  "secondResponse": {
+    "runId": "run_demo",
+    "variantId": "variant_a",
+    "scenarioId": "scenario_a",
+    "trialIndex": 0,
+    "turnIndex": 1,
+    "episodeId": "simep_demo",
+    "reply": "",
+    "messages": [],
+    "tool_rounds": 1,
+    "tool_calls": [
+      {
+        "tool": "hours",
+        "args": {
+          "day": "Wednesday"
+        },
+        "ok": false,
+        "error": "recording_miss",
+        "replay_source": "miss"
+      }
+    ],
+    "usage": [
+      {
+        "model": "example-model",
+        "calls": 1,
+        "input_tokens": 5,
+        "output_tokens": 3,
+        "cost_usd": 0.0001
+      }
+    ],
+    "cost_usd": 0.0001,
+    "termination": "recording_miss",
+    "isolation": "guaranteed",
+    "overlay": false
+  }
+}

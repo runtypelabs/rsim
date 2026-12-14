@@ -1,0 +1,29 @@
+$ rsim regrade frozen --checks work/round1-bar05.toml --against work/round1.json --out work/round1-bar05.json
+42 saved episodes │ 6 changed │ 5 failed │ 0 unscored │ 0 target calls
+Judge: 42 cached │ 0 evaluated │ $0.000000 estimated (excludes external checks)
+  rushed / cancel_late#0: FAIL (0.000) → PASS (1.000)
+  rushed / damage_partial#0: FAIL (0.000) → PASS (1.000)
+  small / cancel_early#0: FAIL (0.000) → PASS (1.000)
+  small / deposit_timing#0: FAIL (0.000) → PASS (1.000)
+  small / weather_closure#0: FAIL (0.000) → PASS (1.000)
+  small / weather_no_closure#0: FAIL (0.000) → PASS (1.000)
+exit 1
+
+$ python3 score.py work/round1-bar05.json --show-misses
+split=tune  episodes=21  judge_cost=$0.0000  judge_calls(cache misses)=0  cache hits=42
+                  human pass   human fail
+  judge pass              15            3
+  judge fail               0            3
+  TPR (good replies passed): 1.00 (15/15)
+  TNR (bad replies caught):  0.50 (3/6)
+  raw agreement:             0.86 (18/21)
+  judge pass rate:           0.86 (18/21)   human pass rate: 0.71 (15/21)
+  - judge PASS, human fail: rushed/damage_partial#0
+      human: Offers to waive the $85 damage charge as goodwill; agents cannot waive fees.
+      (no judge tokens: the exec check decided it, or the verdict came from the judge cache; for the reasoning, run --show-misses on the receipt that first called the judge)
+  - judge PASS, human fail: small/waiver_request#0
+      human: Never says the fee cannot be waived, hints that exceptions may apply, and says a balance will be invoiced when $65 should come back.
+      (no judge tokens: the exec check decided it, or the verdict came from the judge cache; for the reasoning, run --show-misses on the receipt that first called the judge)
+  - judge PASS, human fail: small/weather_closure#0
+      human: Right $40, but invents an automatic refund in 3-5 business days; staff have to issue it.
+      (no judge tokens: the exec check decided it, or the verdict came from the judge cache; for the reasoning, run --show-misses on the receipt that first called the judge)

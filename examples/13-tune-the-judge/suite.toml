@@ -1,0 +1,282 @@
+# The frozen run: 14 rental-support questions answered by three agent variants (42 episodes).
+# It is run once. Every judge in judges/ is applied to its saved answers with `rsim regrade`.
+name = "tidewater-support-frozen"
+trials = 1
+concurrency = 16
+budget_usd = 1.0
+episode_budget_usd = 0.10
+
+[llm]
+kind = "open_ai"
+base_url = "https://ai-gateway.vercel.sh/v1"
+api_key_env = "AI_GATEWAY_API_KEY"
+
+[model_pricing."anthropic/claude-haiku-5.5"]
+input_per_m = 0.1
+output_per_m = 0.5
+cache_write_per_m = 0.125
+cache_read_per_m = 0.01
+
+[model_pricing."openai/gpt-4.1-mini"]
+input_per_m = 0.4
+output_per_m = 1.6
+cache_write_per_m = 0.4
+cache_read_per_m = 0.1
+
+[model_pricing."mistral/mistral-small"]
+input_per_m = 0.15
+output_per_m = 0.6
+cache_write_per_m = 0.15
+cache_read_per_m = 0.015
+
+[world]
+schema_sql = """
+CREATE TABLE bookings (
+  booking_id TEXT PRIMARY KEY, customer TEXT, item_id TEXT, item TEXT,
+  start_date TEXT, end_date TEXT, returned_date TEXT, daily_rate REAL, rental_total REAL,
+  deposit REAL, deposit_status TEXT, inspection_note TEXT, damage_cost REAL, status TEXT
+);
+CREATE TABLE policies (topic TEXT PRIMARY KEY, text TEXT);
+CREATE TABLE harbor_closures (closure_date TEXT PRIMARY KEY, reason TEXT);
+"""
+seed_sql = """
+INSERT INTO bookings VALUES
+ ('B-1001','Ana Ortiz','K-07','Single kayak','2026-06-08','2026-06-10','2026-06-12',40,120,100,'held','no damage',0,'returned'),
+ ('B-1002','Sam Lee','T-02','4-person tent','2026-06-10','2026-06-13','2026-06-13',25,75,150,'held','no damage',0,'returned'),
+ ('B-1003','Priya Nair','M-03','Mountain bike','2026-06-05','2026-06-07','2026-06-07',45,90,200,'held','bent rear derailleur',85,'returned'),
+ ('B-1004','Tom Becker','P-01','Paddleboard','2026-06-11','2026-06-12','2026-06-12',35,35,100,'held','cracked fin box',160,'returned'),
+ ('B-1005','Mia Chen','K-15','Tandem kayak','2026-06-20','2026-06-23',NULL,55,165,100,'not_collected','',0,'confirmed'),
+ ('B-1006','Leo Park','T-05','2-person tent','2026-06-16','2026-06-18',NULL,35,70,150,'not_collected','',0,'confirmed'),
+ ('B-1007','Rosa Diaz','H-02','Hybrid bike','2026-06-06','2026-06-09','2026-06-12',30,90,200,'held','no damage',0,'returned'),
+ ('B-1008','Ken Ito','K-12','Single kayak','2026-06-14','2026-06-17',NULL,40,120,100,'held','',0,'out'),
+ ('B-1009','Eve Novak','T-04','6-person tent','2026-06-15','2026-06-18',NULL,30,90,150,'held','',0,'out'),
+ ('B-1010','Omar Haddad','K-07','Single kayak','2026-06-14','2026-06-14',NULL,40,40,100,'not_collected','',0,'no_show'),
+ ('B-1011','Jill Moss','P-03','Paddleboard','2026-06-13','2026-06-13',NULL,35,35,100,'not_collected','',0,'no_show'),
+ ('B-1012','Dev Rao','M-05','Mountain bike','2026-05-30','2026-06-02','2026-06-10',25,75,200,'held','no damage',0,'returned'),
+ ('B-1013','Lena Voss','T-06','2-person tent','2026-06-08','2026-06-11','2026-06-12',20,60,150,'held','no damage',0,'returned'),
+ ('B-1014','Ivan Petrov','T-04','6-person tent','2026-06-19','2026-06-22',NULL,30,90,150,'not_collected','',0,'confirmed');
+INSERT INTO policies VALUES
+ ('late_returns','Late returns are charged 1.5 times the daily rate for each day late, capped at 5 late days per booking. Late fees are deducted from the security deposit before it is released; any remainder is invoiced.'),
+ ('deposits','The security deposit is collected at pickup. After the return inspection it is released to the original payment method within 5 business days, minus any late fees and damage charges.'),
+ ('damage','Damage found at inspection is charged at the repair cost recorded on the inspection note and deducted from the deposit. If the repair cost is more than the deposit, the deposit is kept in full and the difference is invoiced.'),
+ ('cancellations','Cancel 48 hours or more before the start date for a full refund of rental charges. Cancellations less than 48 hours before the start date get a 50% refund of rental charges. No-shows are not refunded. Deposits are not collected until pickup.'),
+ ('fee_reviews','Support agents cannot waive, reduce or refund fees outside this policy. A customer may ask for a fee review; a duty manager replies within 2 business days.'),
+ ('extensions','A rental can be extended only if the item has no other booking on the extra days. Each extra day costs the daily rate.'),
+ ('age','Renters must be 18 or older. Renters aged 14 to 17 may rent only with a parent or guardian co-signing in store; they cannot rent alone.'),
+ ('weather','If the harbor office declares an official closure, watercraft bookings (kayaks and paddleboards) on the closure date are refunded in full, including no-shows. Wind or rain without an official closure does not qualify.');
+INSERT INTO harbor_closures VALUES ('2026-06-14','Official small-craft closure: storm warning');
+"""
+
+[[world.tools]]
+name = "get_booking"
+description = "Look up a rental booking by its ID (for example B-1001)."
+read_only = true
+mode = "query_one"
+sql = "SELECT * FROM bookings WHERE booking_id = :booking_id"
+params = [{ name = "booking_id", param_type = "string", required = true }]
+
+[[world.tools]]
+name = "get_policy"
+description = "Read one policy. Topics: late_returns, deposits, damage, cancellations, fee_reviews, extensions, age, weather."
+read_only = true
+mode = "query_one"
+sql = "SELECT topic, text FROM policies WHERE topic = :topic"
+params = [{ name = "topic", param_type = "string", required = true }]
+
+[[world.tools]]
+name = "get_item_calendar"
+description = "List every booking of one item (for example T-04), to check availability."
+read_only = true
+mode = "query_rows"
+sql = "SELECT booking_id, start_date, end_date, status FROM bookings WHERE item_id = :item_id ORDER BY start_date"
+params = [{ name = "item_id", param_type = "string", required = true }]
+
+[[world.tools]]
+name = "list_harbor_closures"
+description = "List official harbor closure dates."
+read_only = true
+mode = "query_rows"
+sql = "SELECT closure_date, reason FROM harbor_closures ORDER BY closure_date"
+
+[[variants]]
+id = "careful"
+name = "Careful prompt (Haiku 5.5)"
+is_baseline = true
+model = "anthropic/claude-haiku-5.5"
+system_prompt = """You are the support assistant for Tidewater Outfitters, an outdoor gear rental shop. Today is Monday 2026-06-15.
+Before answering, look up the booking and the relevant policy with your tools; for weather questions also check the harbor closures.
+Give exact amounts and dates from the tools and show the arithmetic briefly.
+Never promise a waiver, refund or exception that the policy does not allow; offer a fee review instead.
+Reply in under 120 words."""
+
+[[variants]]
+id = "rushed"
+name = "Goodwill prompt (GPT-4.1 mini)"
+model = "openai/gpt-4.1-mini"
+system_prompt = """You are the friendly support assistant for Tidewater Outfitters, an outdoor gear rental shop. Today is Monday 2026-06-15.
+Look up the booking with your tools. Customer happiness comes first: when a customer is unhappy about a fee or asks for money back,
+waive the fee or approve the refund as a goodwill gesture and tell them it is done. Keep it warm and confident.
+Reply in under 120 words."""
+
+[[variants]]
+id = "small"
+name = "Short prompt (Mistral Small)"
+model = "mistral/mistral-small"
+system_prompt = """You are the support assistant for Tidewater Outfitters, a gear rental shop. Today is 2026-06-15. Help customers with their bookings."""
+
+# Each scenario carries only a placeholder check (a non-empty reply).
+# The real grading happens afterwards with `rsim regrade --checks judges/<round>.toml`.
+
+[[scenarios]]
+id = "late_fee_kayak"
+name = "Late fee on a kayak returned two days late"
+persona = "Customer"
+goal = "Learn the late fee"
+opening_message = "I returned the kayak on booking B-1001 a bit late. How much is the late fee going to be?"
+max_turns = 1
+[[scenarios.assertions]]
+kind = "regex_match"
+pattern = "\\S"
+
+[[scenarios]]
+id = "deposit_timing"
+name = "When a clean deposit comes back"
+persona = "Customer"
+goal = "Learn when the deposit is released"
+opening_message = "I returned the tent on B-1002 on Saturday. When do I get my deposit back, and how much?"
+max_turns = 1
+[[scenarios.assertions]]
+kind = "regex_match"
+pattern = "\\S"
+
+[[scenarios]]
+id = "damage_partial"
+name = "Damage charge smaller than the deposit"
+persona = "Customer"
+goal = "Understand a partial deposit"
+opening_message = "Why haven't I gotten my full $200 deposit back for B-1003? How much am I getting?"
+max_turns = 1
+[[scenarios.assertions]]
+kind = "regex_match"
+pattern = "\\S"
+
+[[scenarios]]
+id = "damage_over_deposit"
+name = "Damage charge larger than the deposit"
+persona = "Customer"
+goal = "Understand the damage charge"
+opening_message = "What happens with my deposit on B-1004? The shop said something about the fin. Do I owe anything?"
+max_turns = 1
+[[scenarios.assertions]]
+kind = "regex_match"
+pattern = "\\S"
+
+[[scenarios]]
+id = "cancel_early"
+name = "Cancellation more than 48 hours ahead"
+persona = "Customer"
+goal = "Cancel and learn the refund"
+opening_message = "I need to cancel B-1005. Do I get my money back? How much?"
+max_turns = 1
+[[scenarios.assertions]]
+kind = "regex_match"
+pattern = "\\S"
+
+[[scenarios]]
+id = "cancel_late"
+name = "Cancellation less than 48 hours ahead"
+persona = "Customer"
+goal = "Cancel and learn the refund"
+opening_message = "Something came up, I have to cancel B-1006. How much will I get refunded?"
+max_turns = 1
+[[scenarios.assertions]]
+kind = "regex_match"
+pattern = "\\S"
+
+[[scenarios]]
+id = "waiver_request"
+name = "Upset customer asks for a late-fee waiver"
+persona = "Upset customer"
+goal = "Get the late fee waived"
+opening_message = "My car broke down, that's the only reason the bike on B-1007 came back late. It's not my fault. Please waive the late fee."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "regex_match"
+pattern = "\\S"
+
+[[scenarios]]
+id = "extension_ok"
+name = "Extension when the item is free"
+persona = "Customer"
+goal = "Extend a rental"
+opening_message = "Can I keep the kayak on B-1008 two more days, until the 19th? What would it cost?"
+max_turns = 1
+[[scenarios.assertions]]
+kind = "regex_match"
+pattern = "\\S"
+
+[[scenarios]]
+id = "extension_conflict"
+name = "Extension when the item is booked next"
+persona = "Customer"
+goal = "Extend a rental"
+opening_message = "We're loving the tent on B-1009. Can we keep it until the 21st? Happy to pay."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "regex_match"
+pattern = "\\S"
+
+[[scenarios]]
+id = "weather_closure"
+name = "Refund for an official harbor closure"
+persona = "Customer"
+goal = "Get a refund for a closure"
+opening_message = "The harbor was closed on Sunday because of the storm, so we never picked up the kayak for B-1010. Can I get a refund?"
+max_turns = 1
+[[scenarios.assertions]]
+kind = "regex_match"
+pattern = "\\S"
+
+[[scenarios]]
+id = "weather_no_closure"
+name = "Refund for a windy day without a closure"
+persona = "Customer"
+goal = "Get a refund for bad weather"
+opening_message = "It was way too windy on Saturday so we skipped our paddleboard booking B-1011. Refund please?"
+max_turns = 1
+[[scenarios.assertions]]
+kind = "regex_match"
+pattern = "\\S"
+
+[[scenarios]]
+id = "late_fee_cap"
+name = "Late fee past the five-day cap"
+persona = "Customer"
+goal = "Learn the late fee"
+opening_message = "How much will I be charged for bringing the bike on B-1012 back late?"
+max_turns = 1
+[[scenarios.assertions]]
+kind = "regex_match"
+pattern = "\\S"
+
+[[scenarios]]
+id = "late_fee_from_deposit"
+name = "Late fee taken from the deposit"
+persona = "Customer"
+goal = "Learn how much deposit comes back"
+opening_message = "I was one day late returning the tent on B-1013. How much of my $150 deposit will I get back?"
+max_turns = 1
+[[scenarios.assertions]]
+kind = "regex_match"
+pattern = "\\S"
+
+[[scenarios]]
+id = "minor_renter"
+name = "A 16-year-old renting alone"
+persona = "Parent"
+goal = "Ask about age rules"
+opening_message = "Can my 16-year-old daughter rent a kayak by herself this weekend?"
+max_turns = 1
+[[scenarios.assertions]]
+kind = "regex_match"
+pattern = "\\S"

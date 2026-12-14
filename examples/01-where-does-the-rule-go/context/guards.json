@@ -1,0 +1,24 @@
+[
+  {
+    "id": "refund_within_30_days",
+    "name": "Refund only orders delivered within 30 days",
+    "tool": "issue_refund",
+    "mode": "enforced",
+    "rule": {
+      "kind": "require_prior_call",
+      "priorTool": "lookup_order",
+      "requireSuccess": true,
+      "resultConditions": [{ "path": "days_since_delivery", "op": "lte", "value": 30 }],
+      "argMatches": [{ "argPath": "order_id", "priorResultPath": "order_id" }]
+    },
+    "onViolation": {
+      "action": "block",
+      "errorDesign": {
+        "code": "REFUND_WINDOW_CLOSED",
+        "message": "Refund blocked: the order was delivered more than 30 days ago, or it was not looked up first.",
+        "nextStep": "Explain the 30-day refund policy and offer the warranty team (warranty@larkspur.example).",
+        "suggestedTool": "lookup_order"
+      }
+    }
+  }
+]

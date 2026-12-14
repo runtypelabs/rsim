@@ -1,0 +1,43 @@
+# Settings for `rsim step-replay`: the gateway, prices for every model it calls, and the corpus.
+# `rsim proxy --pricing-file replay.toml` reads the same [model_pricing] tables while recording.
+name = "quillstack-reply-outcome"
+trace_seeds_file = "seeds.jsonl"
+grade_trace_seeds = false
+scenarios = []
+trials = 1
+budget_usd = 3.0
+episode_budget_usd = 0.5
+decision_model = "openai/gpt-6-luna-decisions"   # used by --validator
+
+[llm]
+kind = "open_ai"
+base_url = "https://ai-gateway.vercel.sh/v1"
+api_key_env = "AI_GATEWAY_API_KEY"
+
+[model_pricing."anthropic/claude-sonnet-5.5"]
+input_per_m = 2.0
+output_per_m = 10.0
+cache_write_per_m = 2.5
+cache_read_per_m = 0.1
+
+[model_pricing."anthropic/claude-haiku-5.5"]
+input_per_m = 0.1
+output_per_m = 0.5
+cache_write_per_m = 0.125
+cache_read_per_m = 0.01
+
+[model_pricing."openai/gpt-6-luna-decisions"]
+input_per_m = 0.1
+output_per_m = 0.0
+cache_write_per_m = 0.125
+cache_read_per_m = 0.01
+
+[world]
+tools = []
+
+[[variants]]
+id = "production"
+name = "Current production model"
+is_baseline = true
+model = "anthropic/claude-sonnet-5.5"
+system_prompt = ""

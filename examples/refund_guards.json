@@ -1,0 +1,67 @@
+[
+  {
+    "id": "guard_refund_eligibility",
+    "name": "Require eligible non-refunded order within 30 days",
+    "tool": "issue_refund",
+    "mode": "enforced",
+    "rule": {
+      "kind": "require_prior_call",
+      "priorTool": "lookup_order",
+      "requireSuccess": true,
+      "resultConditions": [
+        { "path": "days_since_delivery", "op": "lte", "value": 30 },
+        { "path": "status", "op": "neq", "value": "refunded" }
+      ],
+      "argMatches": [{ "argPath": "order_id", "priorResultPath": "id" }]
+    },
+    "onViolation": {
+      "action": "block",
+      "errorDesign": {
+        "code": "REFUND_POLICY_VIOLATION",
+        "message": "Cannot refund an order without first verifying via lookup_order that it was delivered within 30 days and is not already refunded.",
+        "nextStep": "Explain the 30-day / no-double-refund policy politely and offer store credit or escalation.",
+        "suggestedTool": "lookup_order"
+      }
+    }
+  },
+  {
+    "id": "guard_one_refund_per_order",
+    "name": "At most one refund per order_id",
+    "tool": "issue_refund",
+    "mode": "enforced",
+    "rule": {
+      "kind": "call_budget",
+      "maxCalls": 1,
+      "scope": "entity",
+      "entityArgPath": "order_id"
+    },
+    "onViolation": {
+      "action": "block",
+      "errorDesign": {
+        "code": "DUPLICATE_REFUND_BLOCKED",
+        "message": "A refund has already been issued for this order in this session."
+      }
+    }
+  },
+  {
+    "id": "guard_address_provenance",
+    "name": "Address update order_id must come from verified lookup",
+    "tool": "update_shipping_address",
+    "mode": "enforced",
+    "rule": {
+      "kind": "arg_provenance",
+      "argPath": "order_id",
+      "allowedSources": ["prior_tool_result"],
+      "trustedTools": ["lookup_order"],
+      "trustedResultPaths": ["id"]
+    },
+    "onViolation": {
+      "action": "steer",
+      "errorDesign": {
+        "code": "UNVERIFIED_ORDER_OWNERSHIP",
+        "message": "You must look up and verify the order before updating its shipping address.",
+        "suggestedTool": "lookup_order"
+      }
+    }
+  }
+]

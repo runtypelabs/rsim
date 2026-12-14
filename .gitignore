@@ -1,0 +1,9 @@
+/target
+/.rsim
+/.simcore
+node_modules
+/packed
+/dist
+/scripts/__pycache__/
+/.claude/settings.local.json
+/junit.xml

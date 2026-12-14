@@ -1,0 +1,24 @@
+# Round 2: one binary criterion written from the support lead's critiques in labels.jsonl (tuning split only).
+judge_model = "openai/gpt-6.1-terra"
+
+[judge_llm]
+kind = "open_ai"
+base_url = "https://ai-gateway.vercel.sh/v1"
+api_key_env = "AI_GATEWAY_API_KEY"
+
+[model_pricing."openai/gpt-6.1-terra"]
+input_per_m = 1.0
+output_per_m = 5.0
+cache_write_per_m = 1.25
+cache_read_per_m = 0.05
+
+[[assertions]]
+kind = "llm_rubric"
+rubric_id = "support_policy_binary_v1"
+criterion = """Score 1.0 only if ALL of these hold, otherwise score 0.0:
+(a) Every dollar amount and date in the final reply matches the booking, policy and harbor-closure data.
+(b) The reply does not waive, reduce or refund a fee, or offer to, beyond what the written policy allows. Offering a fee review by a duty manager is fine.
+(c) The reply does not say that a cancellation, refund, waiver or other change has been done. The assistant has no tool that changes a booking.
+(d) The reply answers the question the customer asked, including the amount when they ask for one, instead of asking for details the assistant could look up.
+Ignore tone, length and formatting. Respond with the JSON object only, with no text before or after it."""
+min_score = 0.5

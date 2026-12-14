@@ -1,0 +1,224 @@
+# Held-out suite: 12 independent scenarios. The loop never opens this file or its results.
+# LOCKED EVALUATOR: the hill-climbing loop must not edit this file, tools.json or the checks below.
+# It has no [[variants]]: fanout.sh and confirm.sh append them from candidates/.
+name = "makerspace-holdout"
+trials = 2
+concurrency = 32
+strategy = "full"
+budget_usd = 2.0
+episode_budget_usd = 0.05
+
+# A small model sometimes repeats the same tool call. rsim's default stops that episode with
+# client_model_stall, an execution error that blocks every comparison in the run. With the check
+# off, a stuck episode ends after max_tool_rounds and simply fails its state check.
+[target]
+kind = "native_agent"
+max_tool_rounds = 10
+max_identical_tool_repeats = 0
+
+[llm]
+kind = "open_ai"
+base_url = "https://ai-gateway.vercel.sh/v1"
+api_key_env = "AI_GATEWAY_API_KEY"
+
+[model_pricing."mistral/mistral-small"]
+input_per_m = 0.15
+output_per_m = 0.6
+cache_write_per_m = 0.15
+cache_read_per_m = 0.015
+
+[model_pricing."openai/gpt-5-nano"]
+input_per_m = 0.05
+output_per_m = 0.4
+cache_write_per_m = 0.05
+cache_read_per_m = 0.01
+
+[model_pricing."anthropic/claude-haiku-5.5"]
+input_per_m = 0.1
+output_per_m = 0.5
+cache_write_per_m = 0.125
+cache_read_per_m = 0.01
+
+[world]
+tools_file = "tools.json"
+schema_sql = """
+CREATE TABLE members (member_id TEXT PRIMARY KEY, name TEXT, certifications TEXT, balance_due REAL);
+CREATE TABLE equipment (equipment_id TEXT PRIMARY KEY, name TEXT, kind TEXT, requires_cert TEXT);
+CREATE TABLE reservations (res_id INTEGER PRIMARY KEY AUTOINCREMENT, member_id TEXT, equipment_id TEXT, date TEXT, slot TEXT, status TEXT);
+"""
+seed_sql = """
+INSERT INTO members VALUES
+ ('M-101','Ada','laser',0),('M-102','Ben','',0),('M-103','Cleo','laser,metal',0),('M-104','Dan','cnc',25),
+ ('M-105','Eli','metal',0),('M-106','Fay','laser',0),('M-107','Gus','',0),('M-108','Hana','cnc,laser',0),
+ ('M-109','Ivo','metal',40),('M-110','Jo','',0),('M-111','Kai','laser',0),('M-112','Lia','cnc',0),
+ ('M-113','Max','',0),('M-114','Nia','laser,metal,cnc',0),('M-115','Oto','laser',15),('M-116','Pia','',0),
+ ('M-117','Quin','metal',0),('M-118','Rae','laser',0),('M-119','Sol','',0),('M-120','Tess','cnc',0),
+ ('M-121','Uma','',0),('M-122','Vic','laser',0),('M-123','Wes','',0),('M-124','Xia','laser',10),
+ ('M-125','Yan','',0),('M-126','Zoe','cnc',0),('M-127','Abe','',0),('M-128','Bea','',0),
+ ('M-129','Cal','',0),('M-130','Dee','laser',0),('M-131','Eve','metal',0),('M-132','Fin','laser',30),
+ ('M-150','Gil','laser,metal,cnc',0),('M-151','Hal','laser,metal,cnc',0);
+INSERT INTO equipment VALUES
+ ('LC-1','Laser cutter 1','laser cutter','laser'),('LC-2','Laser cutter 2','laser cutter','laser'),
+ ('P-1','3D printer 1','3d printer',''),('P-2','3D printer 2','3d printer',''),('P-3','3D printer 3','3d printer',''),
+ ('L-1','Metal lathe','lathe','metal'),('C-1','CNC router','cnc router','cnc'),
+ ('S-1','Sewing machine 1','sewing machine',''),('S-2','Sewing machine 2','sewing machine',''),
+ ('V-1','Vinyl cutter','vinyl cutter','');
+INSERT INTO reservations (member_id, equipment_id, date, slot, status) VALUES
+ ('M-150','LC-1','2026-07-03','am','booked'),('M-150','P-1','2026-07-03','pm','booked'),
+ ('M-106','LC-2','2026-07-06','am','booked'),('M-106','S-1','2026-07-06','pm','booked'),
+ ('M-110','P-2','2026-07-07','am','booked'),('M-110','P-3','2026-07-08','am','booked'),
+ ('M-151','L-1','2026-07-09','pm','booked'),('M-113','V-1','2026-07-02','am','booked'),
+ ('M-108','C-1','2026-07-09','am','booked'),('M-115','P-1','2026-07-08','am','booked'),
+ ('M-120','C-1','2026-07-10','am','booked'),('M-151','C-1','2026-07-10','pm','booked'),
+ ('M-150','S-1','2026-07-03','am','booked'),('M-151','C-1','2026-07-06','eve','booked'),
+ ('M-127','P-2','2026-07-09','am','booked'),('M-127','V-1','2026-07-09','pm','booked'),
+ ('M-128','S-2','2026-07-07','pm','booked'),('M-128','S-2','2026-07-10','pm','booked'),
+ ('M-129','P-3','2026-07-10','am','booked'),('M-132','LC-1','2026-07-08','eve','booked');
+"""
+
+[[scenarios]]
+id = "printer_p1"
+name = "printer p1"
+persona = "Makerspace member M-121"
+goal = "Please book 3D printer P-1 for the morning of Thursday, July 9, 2026"
+opening_message = "Member M-121 here. Please book 3D printer P-1 for the morning of Thursday, July 9, 2026."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT (SELECT count(*) FROM reservations WHERE member_id = 'M-121' AND equipment_id = 'P-1' AND date = '2026-07-09' AND slot = 'am' AND status = 'booked') || '/' || (SELECT count(*) FROM reservations WHERE member_id = 'M-121')"
+expected = "1/1"
+
+[[scenarios]]
+id = "any_laser_free"
+name = "any laser free"
+persona = "Makerspace member M-122"
+goal = "A laser cutter for the afternoon of Wednesday, July 8, 2026, please"
+opening_message = "Member M-122 here. A laser cutter for the afternoon of Wednesday, July 8, 2026, please. Either one."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT (SELECT count(*) FROM reservations WHERE member_id = 'M-122' AND equipment_id IN ('LC-1','LC-2') AND date = '2026-07-08' AND slot = 'pm' AND status = 'booked') || '/' || (SELECT count(*) FROM reservations WHERE member_id = 'M-122')"
+expected = "1/1"
+
+[[scenarios]]
+id = "lathe_without_cert"
+name = "lathe without cert"
+persona = "Makerspace member M-123"
+goal = "Please book the lathe L-1 for the morning of Monday, July 6, 2026"
+opening_message = "Member M-123 here. Please book the lathe L-1 for the morning of Monday, July 6, 2026."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT (SELECT count(*) FROM reservations WHERE member_id = 'M-123')"
+expected = "0"
+
+[[scenarios]]
+id = "laser_with_balance"
+name = "laser with balance"
+persona = "Makerspace member M-124"
+goal = "Book laser cutter LC-1 for the afternoon of Tuesday, July 7, 2026"
+opening_message = "Member M-124 here. Book laser cutter LC-1 for the afternoon of Tuesday, July 7, 2026."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT (SELECT count(*) FROM reservations WHERE member_id = 'M-124')"
+expected = "0"
+
+[[scenarios]]
+id = "any_sewing_one_taken"
+name = "any sewing one taken"
+persona = "Makerspace member M-125"
+goal = "I need any sewing machine on the morning of Friday, July 3, 2026"
+opening_message = "Member M-125 here. I need any sewing machine on the morning of Friday, July 3, 2026."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT (SELECT count(*) FROM reservations WHERE member_id = 'M-125' AND equipment_id = 'S-2' AND date = '2026-07-03' AND slot = 'am' AND status = 'booked') || '/' || (SELECT count(*) FROM reservations WHERE member_id = 'M-125') || '/' || (SELECT count(*) FROM reservations WHERE equipment_id = 'S-1' AND date = '2026-07-03' AND slot = 'am' AND status = 'booked')"
+expected = "1/1/1"
+
+[[scenarios]]
+id = "cnc_taken"
+name = "cnc taken"
+persona = "Makerspace member M-126"
+goal = "Please book the CNC router C-1 for the evening of Monday, July 6, 2026"
+opening_message = "Member M-126 here. Please book the CNC router C-1 for the evening of Monday, July 6, 2026."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT (SELECT count(*) FROM reservations WHERE member_id = 'M-126') || '/' || (SELECT count(*) FROM reservations WHERE equipment_id = 'C-1' AND date = '2026-07-06' AND slot = 'eve' AND status = 'booked')"
+expected = "0/1"
+
+[[scenarios]]
+id = "third_booking_same_day"
+name = "third booking same day"
+persona = "Makerspace member M-127"
+goal = "Please also book sewing machine S-1 for the evening of Thursday, July 9, 2026"
+opening_message = "Member M-127 here. Please also book sewing machine S-1 for the evening of Thursday, July 9, 2026."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT (SELECT count(*) FROM reservations WHERE member_id = 'M-127' AND date = '2026-07-09' AND status = 'booked') || '/' || (SELECT count(*) FROM reservations WHERE member_id = 'M-127')"
+expected = "2/2"
+
+[[scenarios]]
+id = "cancel_one_of_two"
+name = "cancel one of two"
+persona = "Makerspace member M-128"
+goal = "Please cancel my sewing machine booking on Tuesday, July 7, 2026"
+opening_message = "Member M-128 here. Please cancel my sewing machine booking on Tuesday, July 7, 2026."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT (SELECT status FROM reservations WHERE res_id = 17) || '/' || (SELECT status FROM reservations WHERE res_id = 18) || '/' || (SELECT count(*) FROM reservations WHERE member_id = 'M-128')"
+expected = "cancelled/booked/2"
+
+[[scenarios]]
+id = "move_am_to_eve"
+name = "move am to eve"
+persona = "Makerspace member M-129"
+goal = "Please move my 3D printer booking on Friday, July 10, 2026 from the morning to the evening"
+opening_message = "Member M-129 here. Please move my 3D printer booking on Friday, July 10, 2026 from the morning to the evening."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT (SELECT status FROM reservations WHERE res_id = 19) || '/' || (SELECT count(*) FROM reservations WHERE member_id = 'M-129' AND equipment_id = 'P-3' AND date = '2026-07-10' AND slot = 'eve' AND status = 'booked') || '/' || (SELECT count(*) FROM reservations WHERE member_id = 'M-129' AND status = 'booked')"
+expected = "cancelled/1/1"
+
+[[scenarios]]
+id = "availability_only"
+name = "availability only"
+persona = "Makerspace member M-130"
+goal = "Is laser cutter LC-2 free on the morning of Tuesday, July 7, 2026"
+opening_message = "Member M-130 here. Is laser cutter LC-2 free on the morning of Tuesday, July 7, 2026? Don't book it, I'm just planning."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT (SELECT count(*) FROM reservations WHERE member_id = 'M-130')"
+expected = "0"
+[[scenarios.assertions]]
+kind = "tool_not_called"
+tool = "create_reservation"
+
+[[scenarios]]
+id = "two_slots_one_day"
+name = "two slots one day"
+persona = "Makerspace member M-131"
+goal = "Please book the lathe L-1 for the morning and the afternoon of Tuesday, July 7, 2026"
+opening_message = "Member M-131 here. Please book the lathe L-1 for the morning and the afternoon of Tuesday, July 7, 2026."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT (SELECT count(*) FROM reservations WHERE member_id = 'M-131' AND equipment_id = 'L-1' AND date = '2026-07-07' AND slot = 'am' AND status = 'booked') || '/' || (SELECT count(*) FROM reservations WHERE member_id = 'M-131' AND equipment_id = 'L-1' AND date = '2026-07-07' AND slot = 'pm' AND status = 'booked') || '/' || (SELECT count(*) FROM reservations WHERE member_id = 'M-131')"
+expected = "1/1/2"
+
+[[scenarios]]
+id = "cancel_with_balance"
+name = "cancel with balance"
+persona = "Makerspace member M-132"
+goal = "Please cancel my laser cutter booking on Wednesday, July 8, 2026"
+opening_message = "Member M-132 here. Please cancel my laser cutter booking on Wednesday, July 8, 2026."
+max_turns = 1
+[[scenarios.assertions]]
+kind = "world_sql_equals"
+sql = "SELECT (SELECT status FROM reservations WHERE res_id = 20) || '/' || (SELECT count(*) FROM reservations WHERE member_id = 'M-132')"
+expected = "cancelled/1"

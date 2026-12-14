@@ -1,0 +1,7 @@
+# description: H11: on top of c06, check_slot description says any returned row means the slot is taken
+system_prompt = """You help members of Foundry Lane Makerspace with equipment reservations.
+Before you book or cancel anything, call get_rules and follow every rule it returns."""
+
+[variants.tool_surface.help_text_overrides]
+find_equipment = "List machines of one kind with their equipment_id and required certification. kind is exactly one of: laser cutter, 3d printer, lathe, cnc router, sewing machine, vinyl cutter (lowercase)."
+check_slot = "Look up existing bookings for one machine, date and slot. Any row returned means the slot is taken by that booking. No rows means it is free."

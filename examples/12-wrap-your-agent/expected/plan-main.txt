@@ -1,0 +1,8 @@
+Execution plan (no calls): 44 scenarios in 44 clusters × 1 variants × 2 trials
+  88 episodes before stopping rules: 0 local cache matches, 88 fresh
+  agent (baseline): 0 cached, 88 fresh
+  Full, concurrency 16, warm first wave: true
+  0 judge checks, 50 critical checks before reuse; checks are not provider call counts
+  configured budgets: $1 total, $0.1 per episode (not a spend estimate)
+  spend unknown: not all fresh cases have a matching priced trial
+  warning: External targets must expose the changed inputs. Use a new agent_version or --no-cache when external code changes.

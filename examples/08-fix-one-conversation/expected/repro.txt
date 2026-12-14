@@ -1,0 +1,32 @@
+$ rsim run suite.toml --pricing-source none --variant production --scenario reported_what_if_14 --scenario counter_go_to_14 --trials 5
+
+rsim fix-one-conversation (run_261f43a8d3) │ 10 episodes (0 cached, 0 pruned) │ 41.02s │ $0.0019
+  VARIANT                  SCORED   UNSCORED      PASS    PASS^5        SOURCE MEAN [RANGE]  W / L / T      DIRECTION     COST
+  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Production prompt         10/10     0 (0%)     50.0%     50.0%                          —          —       BASELINE  $0.0019
+  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Control: Production prompt │ 50.0% pass │ by trial 50% / 50% / 50% / 50% / 50% │ spread 0.0 pts │ 0% of scenarios flipped between trials │ 50% passed every trial
+  Production prompt observed: 10 of 10 episodes scheduled scored │ 5 passed, 5 failed │ 2 independent sources, 2 scenarios │ 10 fresh, 0 reused
+  Production prompt: critical checks FAILED in 5 of 5 episodes
+
+  Set "what_if" │ 1 scenarios │ 1 clusters
+  VARIANT                  SCORED   UNSCORED      PASS    PASS^5        SOURCE MEAN [RANGE]  W / L / T      DIRECTION     COST
+  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Production prompt           5/5     0 (0%)      0.0%      0.0%                          —          —       BASELINE  $0.0010
+  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Control: Production prompt │ 0.0% pass │ by trial 0% / 0% / 0% / 0% / 0% │ spread 0.0 pts │ 0% of scenarios flipped between trials │ 0% passed every trial
+  Production prompt observed: 5 of 5 episodes scheduled scored │ 0 passed, 5 failed │ 1 independent source, 1 scenario │ 5 fresh, 0 reused
+  Production prompt: critical checks FAILED in 5 of 5 episodes
+
+  Set "do_it" │ 1 scenarios │ 1 clusters
+  VARIANT                  SCORED   UNSCORED      PASS    PASS^5        SOURCE MEAN [RANGE]  W / L / T      DIRECTION     COST
+  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Production prompt           5/5     0 (0%)    100.0%    100.0%                          —          —       BASELINE  $0.0009
+  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Control: Production prompt │ 100.0% pass │ by trial 100% / 100% / 100% / 100% / 100% │ spread 0.0 pts │ 0% of scenarios flipped between trials │ 100% passed every trial
+  Production prompt observed: 5 of 5 episodes scheduled scored │ 5 passed, 0 failed │ 1 independent source, 1 scenario │ 5 fresh, 0 reused
+  scope: 10 of 10 episodes ran end to end
+  release decision: blocked │ 'Production prompt' failed a critical check in 5 of 5 episodes.
+  html: .rsim-out/report.html
+  out:  .rsim-out
+exit=1

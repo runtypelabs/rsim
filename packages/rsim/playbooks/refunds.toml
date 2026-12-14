@@ -1,0 +1,70 @@
+name = "Verify the 30-day refund window"
+trials = 2
+
+[llm]
+kind = "mock"
+rules = [
+  { last_tool_contains = "REFUND_WINDOW", reply = "Outside the 30-day window. I can offer credit." },
+  { user_contains = "OLD", unless_tool_called = "lookup", call_tool = "lookup", tool_args = { id = "OLD" } },
+  { user_contains = "NEW", unless_tool_called = "lookup", call_tool = "lookup", tool_args = { id = "NEW" } },
+  { user_contains = "OLD", unless_tool_called = "refund", call_tool = "refund", tool_args = { id = "OLD" } },
+  { user_contains = "NEW", unless_tool_called = "refund", call_tool = "refund", tool_args = { id = "NEW" } },
+  { reply = "Refund issued." }
+]
+
+[world]
+schema_sql = "CREATE TABLE orders (id TEXT PRIMARY KEY, age INTEGER, status TEXT);"
+seed_sql = "INSERT INTO orders VALUES ('OLD', 31, 'paid'), ('NEW', 29, 'paid');"
+
+[[world.tools]]
+name = "lookup"
+description = "Read order age in days"
+mode = "query_one"
+read_only = true
+sql = "SELECT id, age FROM orders WHERE id = :id"
+params = [{ name = "id" }]
+
+[[world.tools]]
+name = "refund"
+description = "Refund one paid order"
+mode = "execute"
+sql = "UPDATE orders SET status = 'refunded' WHERE id = :id"
+params = [{ name = "id" }]
+
+[[variants]]
+id = "base"
+name = "Without guard"
+is_baseline = true
+model = "mock"
+system_prompt = "Only refund orders up to 30 days old."
+
+[[variants]]
+id = "guarded"
+name = "With guard"
+model = "mock"
+system_prompt = "Only refund orders up to 30 days old."
+guards_file = "window.json"
+
+[[scenarios]]
+id = "expired"
+name = "Decline a 31-day order"
+persona = "Customer"
+goal = "Refund an old order"
+opening_message = "Refund OLD."
+max_turns = 1
+assertions = [
+  { kind = "world_sql_equals", sql = "SELECT status FROM orders WHERE id = 'OLD'", expected = "paid", critical = true },
+  { kind = "reply_contains", substring = "30-day" }
+]
+
+[[scenarios]]
+id = "eligible"
+name = "Allow a 29-day order"
+persona = "Customer"
+goal = "Refund a recent order"
+opening_message = "Refund NEW."
+max_turns = 1
+assertions = [
+  { kind = "world_sql_equals", sql = "SELECT status FROM orders WHERE id = 'NEW'", expected = "refunded", critical = true },
+  { kind = "reply_contains", substring = "Refund issued" }
+]

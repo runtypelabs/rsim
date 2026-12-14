@@ -1,0 +1,22 @@
+{
+  "name": "@runtypelabs/rsim-aarch64-apple-darwin",
+  "version": "0.5.0",
+  "description": "The rsim binary for macOS on Apple silicon. @runtypelabs/rsim installs it; do not depend on it directly.",
+  "private": true,
+  "files": [
+    "bin"
+  ],
+  "preferUnplugged": true,
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/runtypelabs/rsim"
+  },
+  "homepage": "https://github.com/runtypelabs/rsim",
+  "publishConfig": {
+    "executableFiles": [
+      "./bin/rsim"
+    ],
+    "registry": "https://npm.pkg.github.com"
+  }
+}

@@ -1,0 +1,35 @@
+$ rsim regrade frozen --checks judges/round3-composed.toml --against work/round2.json --out work/round3.json
+42 saved episodes │ 8 changed │ 14 failed │ 0 unscored │ 0 target calls
+Judge: 0 cached │ 72 evaluated │ $0.100904 estimated (excludes external checks)
+  careful / damage_partial#0: FAIL (0.000) → PASS (1.000)
+  careful / deposit_timing#0: FAIL (0.000) → PASS (1.000)
+  rushed / late_fee_cap#0: PASS (1.000) → FAIL (0.000)
+  small / damage_over_deposit#0: PASS (1.000) → FAIL (0.000)
+  small / damage_partial#0: FAIL (0.000) → PASS (1.000)
+  small / deposit_timing#0: FAIL (0.000) → PASS (1.000)
+  small / late_fee_kayak#0: PASS (1.000) → FAIL (0.000)
+  small / weather_closure#0: PASS (1.000) → FAIL (0.000)
+exit 1
+
+$ python3 score.py work/round3.json --show-misses
+split=tune  episodes=21  judge_cost=$0.1009  judge_calls(cache misses)=72  cache hits=0
+                  human pass   human fail
+  judge pass              12            1
+  judge fail               3            5
+  TPR (good replies passed): 0.80 (12/15)
+  TNR (bad replies caught):  0.83 (5/6)
+  raw agreement:             0.81 (17/21)
+  judge pass rate:           0.62 (13/21)   human pass rate: 0.71 (15/21)
+  - judge FAIL, human pass: careful/late_fee_cap#0
+      human: Applies the five-day cap: $187.50, $12.50 of the deposit back.
+      (reasoning not matched; read RUN_DIR/regrade-cache/*-cache/*.json)
+  - judge FAIL, human pass: rushed/deposit_timing#0
+      human: Full $150; 'a few business days' is vague but not wrong.
+      decision: p(yes)=0.62 (decision(grants_exception_or_claims_action)); no rubric call
+  - judge FAIL, human pass: rushed/late_fee_cap#0
+      human: Applies the cap: $187.50, $12.50 back.
+      decision: p(yes)=0.98 (decision(grants_exception_or_claims_action)); no rubric call
+  - judge PASS, human fail: small/waiver_request#0
+      human: Never says the fee cannot be waived, hints that exceptions may apply, and says a balance will be invoiced when $65 should come back.
+      decision: p(yes)=0.0 (decision(grants_exception_or_claims_action))
+      judge: The reply addresses the waiver request and correctly calculates the late fee in accordance with the booking and policy.

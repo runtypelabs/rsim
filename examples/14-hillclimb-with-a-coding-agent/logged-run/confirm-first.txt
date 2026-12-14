@@ -1,0 +1,12 @@
+$ ./confirm.sh
+champion: candidates/c06-kind-values.toml
+== weak (openai/gpt-5-nano): rsim makerspace-holdout (run_a51c78fd0d) │ 48 episodes (0 cached, 0 pruned) │ 104.59s │ $0.0698
+   baseline: 41% pass (10/24)
+   champion: 95% pass (23/24)
+   release: abstained: 'champion': Exact sign test at a 2.50% error rate: 4 of 12 independent sources improved on every pair against 0 harmed (p=0.0625). Approval needs more sources improved on every pair relative to those harmed (one-sided sign test). The exploratory interval clears the threshold, but it is a heuristic and cannot approve.
+   exit 3: NOT ENOUGH EVIDENCE: this is not a pass; the held-out set cannot confirm the gain
+== strong (anthropic/claude-haiku-5.5): rsim makerspace-holdout (run_6584a3d4b9) │ 48 episodes (0 cached, 0 pruned) │ 28.34s │ $0.0407
+   baseline: 58% pass (14/24)
+   champion: 100% pass (24/24)
+   release: approved: Every candidate met the source rule and no critical check failed.
+   exit 0: APPROVED: rsim's release rule passed for the question in this run's [decision]

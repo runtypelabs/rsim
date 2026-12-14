@@ -1,0 +1,4 @@
+diagnose ep_fa6353b2d6e4 (variant=terse scenario=s01_saltmarsh_ushape model=openai/gpt-5-nano turns=1): ~1649 est. tokens (6594 bytes)
+    tool_schemas             329 tok  ( 19.9%, 5 item(s))
+diagnose ep_8b364b120498 (variant=described scenario=s01_saltmarsh_ushape model=openai/gpt-5-nano turns=1): ~1110 est. tokens (4439 bytes)
+    tool_schemas             621 tok  ( 55.9%, 5 item(s))

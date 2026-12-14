@@ -1,0 +1,1 @@
+Security incidents come first. If an employee reports a phishing email they clicked, a lost or stolen laptop or phone, or a login they do not recognise, call create_ticket with category "security" and priority "P1", and tell them to call the Security line on 555-0199 right away.

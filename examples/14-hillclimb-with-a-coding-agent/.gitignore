@@ -1,0 +1,4 @@
+runs/
+.fanout-spec.toml
+.confirm-*.toml
+.rsim-out/

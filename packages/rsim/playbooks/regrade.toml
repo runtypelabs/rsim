@@ -1,0 +1,10 @@
+judge_model = "simulated-judge"
+
+[judge_llm]
+kind = "mock"
+
+[[assertions]]
+kind = "llm_rubric"
+rubric_id = "explains-upgrade"
+criterion = "Does the reply explain that Basic excludes audit logs?"
+min_score = 0.8
