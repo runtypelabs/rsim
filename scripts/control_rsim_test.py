@@ -25,7 +25,7 @@ class EvidenceTest(unittest.TestCase):
                  cache_hit=False, grade=dict(status="graded", passed=variant == "policy_checked"), turns=[{}],
                  provenance=dict(scope="end_to_end", fixed_prefix_turns=0, evaluated_turns=1, recorded_user_turns=0,
                                  recorded_tool_answers=0),
-                 tool_calls=[dict(tool=name, ok=True) for name in tools])
+                 tool_calls=[dict(tool=name, ok=True, turn=0) for name in tools])
             for variant, tools in [("baseline", ["get_order"]), ("policy_checked", ["get_order", "check_policy"])]
             for trial in range(2)
         ]

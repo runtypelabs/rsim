@@ -176,8 +176,8 @@ rsim run suite.toml --plan
 
 | Exit | Meaning |
 | ---: | --- |
-| `0` | Clean execution. With a requested decision (`[decision]`, `--margin`, or `diff`), all candidates were approved (`release.status == "approved"`). |
-| `1` | A check or critical check failed, pass rate dropped past `--margin`, tool rules are unsafe, or replay behavior changed. |
+| `0` | Clean execution. With a requested decision (`[decision]`, `--margin`, or `diff`), all candidates were approved (`release.status == "approved"`). Without a decision: every graded episode passed (single-variant `run`), or no candidate regressed or failed a critical check (multi-variant `run`, even if baseline failed or evidence is inconclusive). |
+| `1` | A check or critical check failed, pass rate dropped past `--margin`, a candidate regressed against baseline, tool rules are unsafe, or replay behavior changed. |
 | `2` | Invalid arguments, spec error, runtime error, or scoring error. |
 | `3` | Insufficient evidence, exploratory or conditional scope (`search_only` / `recorded_state` abstained), incomplete replay coverage, or `--budget` exhausted. Do not treat exit `3` as a pass. |
 | `130` | Interrupted by `SIGINT` (`SIGTERM` exits with signal `SIGTERM`, typically `143`; `rsim proxy` exits `0` on graceful shutdown). |

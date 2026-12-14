@@ -489,3 +489,59 @@ fn an_incomplete_saved_pilot_cannot_approve() {
     assert_eq!(summary["release"]["supported"], false);
     assert_eq!(summary["release"]["status"], "abstained");
 }
+
+#[test]
+fn single_variant_failure_and_help_and_tool_call_turns() {
+    let dir = Dir::new("wave1");
+    let (code, report, _) = run(&spec(&["agent"], &["neither"], 1), &dir.0, "fail", &["--no-cache"]);
+    assert_eq!(code, Some(1), "{report}");
+    let reason = report["release"]["reason"].as_str().unwrap();
+    assert!(reason.contains("checks failed"), "{reason}");
+    assert!(!reason.contains("did not regress") && !reason.contains("zero exit status"), "{reason}");
+
+    let diagnose_help = String::from_utf8_lossy(&rsim(&["diagnose", "--help"]).stdout).into_owned();
+    assert!(diagnose_help.contains("single model step"), "{diagnose_help}");
+    let fork_help = String::from_utf8_lossy(&rsim(&["fork", "--help"]).stdout).into_owned();
+    assert!(fork_help.contains("full agent and tool loop"), "{fork_help}");
+
+    let multi_turn = json!({
+        "name": "tool-turns",
+        "trials": 1,
+        "world": {
+            "tools": [
+                {"name": "lookup", "description": "Look up order", "mode": "static", "input_schema": {}, "response": {"ok": true}},
+                {"name": "confirm", "description": "Confirm action", "mode": "static", "input_schema": {}, "response": {"ok": true}}
+            ]
+        },
+        "llm": {
+            "kind": "mock",
+            "rules": [
+                {"user_contains": "turn zero", "unless_tool_called": "lookup", "call_tool": "lookup"},
+                {"user_contains": "turn one", "unless_tool_called": "confirm", "call_tool": "confirm"},
+                {"user_contains": "turn one", "reply": "confirmed"},
+                {"user_contains": "turn zero", "reply": "looked up"}
+            ]
+        },
+        "variants": [{"id": "agent", "name": "agent", "is_baseline": true, "model": "mock", "system_prompt": "test"}],
+        "scenarios": [{
+            "id": "two_turns",
+            "name": "two_turns",
+            "persona": "user",
+            "goal": "call tools across turns",
+            "opening_message": "turn zero",
+            "follow_ups": ["turn one"],
+            "max_turns": 2,
+            "assertions": [
+                {"kind": "tool_called", "tool": "lookup"},
+                {"kind": "tool_called", "tool": "confirm"}
+            ]
+        }]
+    });
+    let (code, _, _) = run(&multi_turn, &dir.0, "turns", &["--no-cache"]);
+    assert_eq!(code, Some(0));
+    let raw = fs::read_to_string(dir.0.join("turns/episodes.jsonl")).unwrap();
+    let row: Value = serde_json::from_str(raw.lines().next().unwrap()).unwrap();
+    let calls: Vec<(&str, Option<u64>)> =
+        row["tool_calls"].as_array().unwrap().iter().map(|c| (c["tool"].as_str().unwrap(), c["turn"].as_u64())).collect();
+    assert_eq!(calls, vec![("lookup", Some(0)), ("confirm", Some(1))]);
+}

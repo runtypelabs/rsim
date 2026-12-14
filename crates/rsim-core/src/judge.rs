@@ -463,15 +463,46 @@ impl JudgeEngine {
 /// Strips optional ```json code fences, but REJECTS missing/non-numeric/out-of-range scores!
 pub fn parse_strict_judge_json(raw: &str) -> Result<(f64, String), JudgeError> {
     let trimmed = raw.trim();
-    let unwrapped = trimmed
-        .strip_prefix("```json")
-        .or_else(|| trimmed.strip_prefix("```"))
-        .and_then(|s| s.strip_suffix("```"))
-        .map(|s| s.trim())
-        .unwrap_or(trimmed);
+    let direct_err = match serde_json::from_str::<JsonValue>(trimmed) {
+        Ok(parsed) => return validate_judge_object(&parsed),
+        Err(err) => err,
+    };
 
-    let parsed: JsonValue = serde_json::from_str(unwrapped).map_err(|e| JudgeError::MalformedOutput(format!("invalid JSON: {e}")))?;
+    let mut scanned_scored = Vec::new();
+    let mut saw_scanned_object = false;
+    let mut search_from = 0;
+    while let Some(rel) = trimmed[search_from..].find('{') {
+        let idx = search_from + rel;
+        let mut stream = serde_json::Deserializer::from_str(&trimmed[idx..]).into_iter::<JsonValue>();
+        match stream.next() {
+            Some(Ok(val)) => {
+                let consumed = stream.byte_offset().max(1);
+                if val.is_object() {
+                    saw_scanned_object = true;
+                    if val.get("score").is_some() {
+                        scanned_scored.push(val);
+                    }
+                }
+                search_from = idx + consumed;
+            }
+            _ => {
+                search_from = idx + 1;
+            }
+        }
+    }
+    if scanned_scored.len() == 1 {
+        return validate_judge_object(&scanned_scored[0]);
+    }
+    if scanned_scored.len() > 1 {
+        return Err(JudgeError::MalformedOutput("multiple JSON objects with 'score'".to_string()));
+    }
+    if saw_scanned_object {
+        return Err(JudgeError::MalformedOutput("missing numeric 'score' field".to_string()));
+    }
+    Err(JudgeError::MalformedOutput(format!("invalid JSON: {direct_err}")))
+}
 
+fn validate_judge_object(parsed: &JsonValue) -> Result<(f64, String), JudgeError> {
     let score = parsed
         .get("score")
         .and_then(|v| v.as_f64())
@@ -628,6 +659,25 @@ mod tests {
         let (s, r) = parse_strict_judge_json("```json\n{\"score\": 0.9, \"reasoning\": \"good\"}\n```").unwrap();
         assert_eq!(s, 0.9);
         assert_eq!(r, "good");
+
+        let (s, r) = parse_strict_judge_json("Here is my evaluation:\n{\"score\": 0.85, \"reasoning\": \"followed policy\"}").unwrap();
+        assert_eq!(s, 0.85);
+        assert_eq!(r, "followed policy");
+
+        let (s, r) =
+            parse_strict_judge_json("Notes on {draft}:\n```JSON\n{\"score\": 0.7, \"reasoning\": \"handles {draft} well\"}\n```\nDone.")
+                .unwrap();
+        assert_eq!(s, 0.7);
+        assert_eq!(r, "handles {draft} well");
+
+        let (s, r) = parse_strict_judge_json("Context: {\"id\": 1}\nVerdict: {\"score\": 0.6, \"reasoning\": \"partial\"}").unwrap();
+        assert_eq!(s, 0.6);
+        assert_eq!(r, "partial");
+
+        assert!(parse_strict_judge_json("Draft {\"score\": 0.2} Final {\"score\": 0.9}").is_err());
+        assert!(parse_strict_judge_json("Draft {\"score\": 0.2}\n```json\n{\"score\": 0.9, \"reasoning\": \"ok\"}\n```").is_err());
+        assert!(parse_strict_judge_json("Result: {\"score\": 1.5, \"reasoning\": \"too high\"}").is_err());
+        assert!(parse_strict_judge_json("Result: {\"reasoning\": \"no score\"}").is_err());
     }
 
     #[test]

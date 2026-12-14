@@ -90,7 +90,7 @@ enum Commands {
     Regrade(RegradeArgs),
     #[command(about = "Run a simulation spec through the local MITM proxy and isolated SQLite worlds")]
     Run(RunArgs),
-    /// Time-travel fork a saved `.simpack.json` at turn `k` with optional message, prompt, model, or guard overrides.
+    #[command(about = "Restore a saved .simpack.json before turn k and run the full remaining agent and tool loop with optional overrides")]
     Fork(ForkArgs),
     #[command(about = "Statically verify a RuntimeGuard rule set for deadlocks, unreachable tools, and shadowing")]
     Guards(GuardsArgs),
@@ -290,8 +290,12 @@ struct RunArgs {
 struct ForkArgs {
     /// Path to a `.simpack.json` flight recorder.
     simpack: PathBuf,
-    /// Zero-based turn index at which to restore the SQLite world and continue.
-    #[arg(long, alias = "at-turn", default_value_t = 0)]
+    #[arg(
+        long,
+        alias = "at-turn",
+        default_value_t = 0,
+        help = "0-based turn index before which to restore the SQLite world and conversation, then run the full agent and tool loop through episode end"
+    )]
     turn: usize,
     /// Override the user message at the fork turn.
     #[arg(long)]
@@ -368,14 +372,17 @@ struct ReportArgs {
 struct DiagnoseArgs {
     /// Path to a `.simpack.json` file produced by `rsim run`.
     simpack: PathBuf,
-    /// Run single-step leave-one-out context block ablations and a positional recency probe.
-    #[arg(long)]
+    #[arg(
+        long,
+        help = "Re-ask a single model step at --turn (baseline, leave-one-out context blocks, and recency probe) without executing tools, later turns, or loading the SQLite world"
+    )]
     ablate: bool,
-    /// 0-based turn index to ablate (defaults to the final turn).
-    #[arg(long)]
+    #[arg(
+        long,
+        help = "0-based turn index whose initial model step is re-asked during --ablate (defaults to the final turn; single model call only, no tool execution or later turns)"
+    )]
     turn: Option<usize>,
-    /// Optional validator JSON/TOML (or `@path`) overriding the scenario's validators during `--ablate`.
-    #[arg(long)]
+    #[arg(long, help = "Optional validator JSON/TOML (or @path) grading the single model step during --ablate against an empty world")]
     validator: Option<String>,
     /// Emit JSON diagnosis report to stdout.
     #[arg(long)]

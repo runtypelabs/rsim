@@ -303,6 +303,7 @@ mod tests {
         let mut with_pending = frozen_pack();
         with_pending.episode.tool_calls.push(crate::intercept::RecordedToolCall {
             index: 0,
+            turn: 0,
             tool: "read_text".into(),
             args: json!({}),
             ok: true,

@@ -65,7 +65,7 @@ diagnose ep_8249c97fae9f (variant=policy_checked scenario=eligible_refund model=
     assistant_messages       107 tok  ( 34.1%, 3 item(s))
     tool_outputs              61 tok  ( 19.3%, 2 item(s))
   kv-cache prefix lint (1 finding(s)):
-    [info] tool_schema_bloat: tool schemas consume 35.5% (~111 tokens) of total context; consider trimming unused tools via tool_surface.exclude
+    [info] tool_schema_bloat: tool schemas consume 35.5% (~111 tokens) of total context; consider trimming unused tools via tool_surface.hide_tools
 ```
 
 ## Check tool rules before running

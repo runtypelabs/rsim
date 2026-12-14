@@ -18,6 +18,13 @@ For `run` (when `[decision]` or `--margin` is set), `diff`, `guards`, `step-repl
 | `3` | Insufficient evidence, exploratory or conditional scope (`search_only` or `recorded_state` abstained), incomplete replay coverage, or `--budget` exhausted. Do not treat exit `3` as a pass. |
 | `130` | Interrupted by `SIGINT` (`SIGTERM` exits with signal `SIGTERM`, typically `143`; `rsim proxy` exits `0` on graceful shutdown). |
 
+For `rsim run` **without** `[decision]` or `--margin` (same `2` / `3` / `130` rules apply):
+
+| Mode | Exit `0` | Exit `1` |
+| --- | --- | --- |
+| Single variant | Every graded episode passed and no critical check failed (not approval). | Any graded episode or critical check failed. |
+| Multiple variants | No candidate failed a critical check or regressed (`WORSE` / `PRUNED (WORSE)` / `REGRESSION FAIL`); inconclusive results and baseline failures still exit `0` (not approval). | Any candidate failed a critical check or regressed against the baseline. |
+
 ## The four comparison layers
 
 Read all four layers of a comparison together (see [statistical methods](statistical-methods.md) for derivations and worked examples):
