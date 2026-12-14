@@ -924,8 +924,226 @@ fn summarize_guard_activity<'a>(
     Some(activity)
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct Palette {
+    enabled: bool,
+}
+
+impl Palette {
+    #[must_use]
+    pub fn plain() -> Self {
+        Self { enabled: false }
+    }
+
+    #[must_use]
+    pub fn new(enabled: bool) -> Self {
+        Self { enabled }
+    }
+
+    #[must_use]
+    pub fn stdout() -> Self {
+        use std::io::IsTerminal as _;
+        Self::new(stream_color_enabled(std::io::stdout().is_terminal()))
+    }
+
+    #[must_use]
+    pub fn stderr() -> Self {
+        use std::io::IsTerminal as _;
+        Self::new(stream_color_enabled(std::io::stderr().is_terminal()))
+    }
+
+    #[must_use]
+    pub fn is_enabled(self) -> bool {
+        self.enabled
+    }
+
+    fn paint(self, code: &str, text: &str) -> String {
+        if self.enabled && !text.is_empty() { format!("\x1b[{code}m{text}\x1b[0m") } else { text.to_string() }
+    }
+
+    #[must_use]
+    pub fn bold(self, text: &str) -> String {
+        self.paint("1", text)
+    }
+
+    #[must_use]
+    pub fn dim(self, text: &str) -> String {
+        self.paint("2", text)
+    }
+
+    #[must_use]
+    pub fn green(self, text: &str) -> String {
+        self.paint("32", text)
+    }
+
+    #[must_use]
+    pub fn bold_green(self, text: &str) -> String {
+        self.paint("1;32", text)
+    }
+
+    #[must_use]
+    pub fn red(self, text: &str) -> String {
+        self.paint("31", text)
+    }
+
+    #[must_use]
+    pub fn bold_red(self, text: &str) -> String {
+        self.paint("1;31", text)
+    }
+
+    #[must_use]
+    pub fn yellow(self, text: &str) -> String {
+        self.paint("33", text)
+    }
+
+    #[must_use]
+    pub fn cyan(self, text: &str) -> String {
+        self.paint("36", text)
+    }
+
+    #[must_use]
+    pub fn bold_cyan(self, text: &str) -> String {
+        self.paint("1;36", text)
+    }
+
+    #[must_use]
+    pub fn dim_cyan(self, text: &str) -> String {
+        self.paint("2;36", text)
+    }
+
+    #[must_use]
+    pub fn pipe(self) -> &'static str {
+        if self.enabled { "\x1b[2m│\x1b[0m" } else { "│" }
+    }
+
+    #[must_use]
+    pub fn dim_pipes(self, text: &str) -> String {
+        if self.enabled { text.replace(" │ ", " \x1b[2m│\x1b[0m ") } else { text.to_string() }
+    }
+}
+
+fn stream_color_enabled(is_terminal: bool) -> bool {
+    if let Some(force) = std::env::var_os("CLICOLOR_FORCE")
+        && !force.is_empty()
+        && force != "0"
+    {
+        return true;
+    }
+    if std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty())
+        || std::env::var_os("CLICOLOR").is_some_and(|v| v == "0")
+        || std::env::var_os("TERM").is_some_and(|v| v == "dumb")
+    {
+        return false;
+    }
+    is_terminal
+}
+
+fn style_verdict(padded: &str, verdict: &str, p: Palette) -> String {
+    match verdict {
+        "BASELINE" => p.cyan(padded),
+        "BETTER" | "NO REGRESSION" => p.bold_green(padded),
+        "WORSE" | "PRUNED (WORSE)" | "REGRESSION FAIL" | "ERROR" => p.bold_red(padded),
+        "INSUFFICIENT" | "NOT DETECTED" => p.yellow(padded),
+        _ => padded.to_string(),
+    }
+}
+
+fn style_delta_cell(padded: &str, v: &VariantComparison, source_mean: Option<f64>, p: Palette) -> String {
+    if padded.trim() == "—" {
+        return p.dim(padded);
+    }
+    if matches!(v.verdict.as_str(), "WORSE" | "PRUNED (WORSE)" | "REGRESSION FAIL") || source_mean.is_some_and(|d| d < -1e-9) {
+        p.red(padded)
+    } else if matches!(v.verdict.as_str(), "BETTER" | "NO REGRESSION") || source_mean.is_some_and(|d| d > 1e-9) {
+        p.green(padded)
+    } else {
+        padded.to_string()
+    }
+}
+
+#[must_use]
+pub fn style_evidence_line(e: &Evidence, p: Palette) -> String {
+    let plain = evidence_line(e);
+    if !p.enabled {
+        return plain;
+    }
+    if let Some((head, tail)) = plain.split_once(" │ ") {
+        let styled_head = match head {
+            "regression" => p.bold_red(head),
+            "decision met" => p.bold_green(head),
+            "insufficient evidence" | "comparison only" => p.yellow(head),
+            _ => head.to_string(),
+        };
+        format!("{styled_head} {} {}", p.pipe(), p.dim_pipes(tail))
+    } else {
+        plain
+    }
+}
+
+fn style_release_status(status: ReleaseStatus, p: Palette) -> String {
+    let words = status.words();
+    match status {
+        ReleaseStatus::Approved => p.bold_green(words),
+        ReleaseStatus::Blocked => p.bold_red(words),
+        ReleaseStatus::Abstained => p.yellow(words),
+        ReleaseStatus::NotRequested => p.dim(words),
+    }
+}
+
+#[must_use]
+pub fn style_release_line(e: &Evidence, p: Palette) -> String {
+    if !p.enabled {
+        return release_line(e);
+    }
+    format!("{} {} {} {}", p.dim("release:"), style_release_status(e.release.status, p), p.pipe(), e.release.reason)
+}
+
+#[must_use]
+pub fn style_run_release_line(release: &RunRelease, p: Palette) -> String {
+    if !p.enabled {
+        return run_release_line(release);
+    }
+    format!("{} {} {} {}", p.bold("release decision:"), style_release_status(release.status, p), p.pipe(), release.reason)
+}
+
+#[must_use]
+pub fn style_critical_line(name: &str, c: &CriticalChecks, p: Palette) -> String {
+    let plain = critical_line(name, c);
+    if !p.enabled {
+        return plain;
+    }
+    let Some(rest) = plain.strip_prefix(name).and_then(|s| s.strip_prefix(": ")) else {
+        return plain;
+    };
+    if c.failure_rate_upper.is_some() {
+        if let Some((passed, bound)) = rest.split_once(" │ ") {
+            format!("{}: {} {} {}", p.bold(name), p.green(passed), p.pipe(), p.dim(bound))
+        } else {
+            format!("{}: {}", p.bold(name), p.green(rest))
+        }
+    } else {
+        format!("{}: {}", p.bold(name), p.bold_red(rest))
+    }
+}
+
+#[must_use]
+pub fn style_missing_line(plain: &str, p: Palette) -> String {
+    if !p.enabled {
+        return plain.to_string();
+    }
+    if let Some(rest) = plain.strip_prefix("missing: ") {
+        format!("{} {}", p.yellow("missing:"), p.dim_pipes(rest))
+    } else {
+        p.dim_pipes(plain)
+    }
+}
+
 /// The variant table of `rsim run`: header, one row per variant, closing rule.
 pub fn push_variant_table(out: &mut String, variants: &[VariantComparison]) {
+    push_variant_table_styled(out, variants, Palette::plain());
+}
+
+pub fn push_variant_table_styled(out: &mut String, variants: &[VariantComparison], p: Palette) {
     let pass_label = variants
         .iter()
         .find(|v| v.pass_all_trials_rate.is_some())
@@ -933,8 +1151,7 @@ pub fn push_variant_table(out: &mut String, variants: &[VariantComparison]) {
         .map(|n| format!("PASS^{}", n.rate_per_trial.len()));
     let width = if pass_label.is_some() { 122 } else { 112 };
     let extra_column = |value: &str| if pass_label.is_some() { format!(" {value:>9}") } else { String::new() };
-    let _ = writeln!(
-        out,
+    let header = format!(
         "  {:<22} {:>8} {:>10} {:>9}{} {:>26} {:>10} {:>14} {:>8}",
         "VARIANT",
         "SCORED",
@@ -946,13 +1163,15 @@ pub fn push_variant_table(out: &mut String, variants: &[VariantComparison]) {
         "DIRECTION",
         "COST"
     );
-    let _ = writeln!(out, "  {}", "─".repeat(width));
+    let _ = writeln!(out, "{}", p.bold(&header));
+    let _ = writeln!(out, "  {}", p.dim(&"─".repeat(width)));
     for v in variants {
         let done = format!("{}/{}", v.completed, v.planned);
         let unscored = match v.unscorable {
             Some(u) => format!("{} ({:.0}%)", u.total(), u.share * 100.0),
             None => v.ungraded.to_string(),
         };
+        let has_unscored = v.unscorable.is_some_and(|u| u.total() > 0) || v.ungraded > 0;
         let pass = if v.completed == 0 { "—".to_string() } else { format!("{:.1}%", v.pass_rate * 100.0) };
         let pass_k = match v.pass_all_trials_rate {
             Some(pk) if v.completed > 0 => format!("{:.1}%", pk * 100.0),
@@ -968,34 +1187,49 @@ pub fn push_variant_table(out: &mut String, variants: &[VariantComparison]) {
             _ => "—".to_string(),
         };
         let wlt = if v.is_baseline { "—".to_string() } else { format!("{}/{}/{}", v.wins, v.losses, v.ties) };
-        let _ = writeln!(
-            out,
-            "  {:<22} {:>8} {:>10} {:>9}{} {:>26} {:>10} {:>14} {:>8}",
-            truncate(&v.variant_name, 22),
-            done,
-            unscored,
-            pass,
-            extra_column(&pass_k),
-            ci,
-            wlt,
-            v.verdict,
-            format!("${:.4}", v.total_cost_usd)
-        );
+        let cost = format!("${:.4}", v.total_cost_usd);
+
+        let name_col = format!("{:<22}", truncate(&v.variant_name, 22));
+        let done_col = format!("{done:>8}");
+        let unscored_pad = format!("{unscored:>10}");
+        let unscored_col = if has_unscored { p.yellow(&unscored_pad) } else { p.dim(&unscored_pad) };
+        let pass_pad = format!("{pass:>9}");
+        let pass_col = if pass == "—" { p.dim(&pass_pad) } else { pass_pad };
+        let pass_k_col = if pass_label.is_some() {
+            let pad = format!(" {pass_k:>9}");
+            if pass_k == "—" { p.dim(&pad) } else { pad }
+        } else {
+            String::new()
+        };
+        let ci_col = style_delta_cell(&format!("{ci:>26}"), v, source_mean, p);
+        let wlt_pad = format!("{wlt:>10}");
+        let wlt_col = if wlt == "—" { p.dim(&wlt_pad) } else { wlt_pad };
+        let verdict_col = style_verdict(&format!("{:>14}", v.verdict), &v.verdict, p);
+        let cost_pad = format!("{cost:>8}");
+        let cost_col = if v.total_cost_usd == 0.0 { p.dim(&cost_pad) } else { cost_pad };
+
+        let _ = writeln!(out, "  {name_col} {done_col} {unscored_col} {pass_col}{pass_k_col} {ci_col} {wlt_col} {verdict_col} {cost_col}");
     }
-    let _ = writeln!(out, "  {}", "─".repeat(width));
+    let _ = writeln!(out, "  {}", p.dim(&"─".repeat(width)));
 }
 
 /// The control line for the baseline (when it ran several trials) and the paired test line per candidate.
 pub fn push_paired_lines(out: &mut String, variants: &[VariantComparison]) {
+    push_paired_lines_styled(out, variants, Palette::plain());
+}
+
+pub fn push_paired_lines_styled(out: &mut String, variants: &[VariantComparison], p: Palette) {
     let Some(base) = variants.iter().find(|v| v.is_baseline) else {
         return;
     };
+    let pipe = p.pipe();
     if let Some(n) = &base.trial_noise {
         let per_trial: Vec<String> = n.rate_per_trial.iter().map(|r| format!("{:.0}%", r * 100.0)).collect();
         let _ = writeln!(
             out,
-            "  Control: {} │ {:.1}% pass │ by trial {} │ spread {:.1} pts │ {:.0}% of scenarios flipped between trials │ {:.0}% passed every trial",
-            base.variant_name,
+            "  {} {} {pipe} {:.1}% pass {pipe} by trial {} {pipe} spread {:.1} pts {pipe} {:.0}% of scenarios flipped between trials {pipe} {:.0}% passed every trial",
+            p.cyan("Control:"),
+            p.bold(&base.variant_name),
             base.pass_rate * 100.0,
             per_trial.join(" / "),
             n.spread_points,
@@ -1004,40 +1238,46 @@ pub fn push_paired_lines(out: &mut String, variants: &[VariantComparison]) {
         );
     }
     for v in variants.iter().filter(|v| !v.is_baseline) {
-        let Some(p) = &v.paired else {
+        let Some(paired) = &v.paired else {
             continue;
         };
-        let test = match p.mcnemar_p {
-            Some(pv) => format!("exact test p={pv:.3}: {}", conclusion_words(p.conclusion)),
+        let words = conclusion_words(paired.conclusion);
+        let styled_words = match paired.conclusion {
+            PairedConclusion::CandidateBetter => p.green(words),
+            PairedConclusion::BaselineBetter => p.red(words),
+            PairedConclusion::NoDifference | PairedConclusion::NoConclusion => words.to_string(),
+        };
+        let test = match paired.mcnemar_p {
+            Some(pv) => format!("exact test p={pv:.3}: {styled_words}"),
             None => format!("no conclusion (fewer than {MIN_DISCORDANT_PAIRS_FOR_TEST} clusters that changed)"),
         };
         let level = v.evidence.as_ref().and_then(Evidence::direction_confidence);
-        let interval = match (level, p.cluster_ci_low, p.cluster_ci_high) {
+        let interval = match (level, paired.cluster_ci_low, paired.cluster_ci_high) {
             (Some(level), Some(lo), Some(hi)) => format!(
-                " │ source mean {}% confidence range {:+.0}% to {:+.0}% ({} clusters)",
+                " {pipe} source mean {}% confidence range {:+.0}% to {:+.0}% ({} clusters)",
                 crate::evidence::percent(level),
                 lo * 100.0,
                 hi * 100.0,
-                p.clusters
+                paired.clusters
             ),
             _ => String::new(),
         };
         let _ = writeln!(
             out,
-            "  {} vs {}: trials: {} only {} passed, {} only baseline passed, {} both, {} neither │ clusters: {} only {}, {} only baseline │ {test}{interval}",
-            v.variant_name,
-            base.variant_name,
+            "  {} vs {}: trials: {} only {} passed, {} only baseline passed, {} both, {} neither {pipe} clusters: {} only {}, {} only baseline {pipe} {test}{interval}",
+            p.bold(&v.variant_name),
+            p.bold(&base.variant_name),
             v.wins,
             v.variant_name,
             v.losses,
-            p.both_pass,
-            p.both_fail,
-            p.candidate_only_clusters,
+            paired.both_pass,
+            paired.both_fail,
+            paired.candidate_only_clusters,
             v.variant_name,
-            p.baseline_only_clusters
+            paired.baseline_only_clusters
         );
         for m in &v.metric_diffs {
-            let _ = writeln!(out, "      {}", metric_line(m));
+            let _ = writeln!(out, "      {}", p.dim(&metric_line(m)));
         }
     }
 }
@@ -1045,37 +1285,42 @@ pub fn push_paired_lines(out: &mut String, variants: &[VariantComparison]) {
 /// For each candidate: its outcome against the decision, what the run resolves, and the plan when it is
 /// undecided. Then each arm's guard interventions and critical checks.
 pub fn push_decision_lines(out: &mut String, variants: &[VariantComparison]) {
-    push_decision_lines_with_unused(out, variants, 0);
+    push_decision_lines_with_unused_styled(out, variants, 0, Palette::plain());
 }
 
 pub fn push_decision_lines_with_unused(out: &mut String, variants: &[VariantComparison], unused_scenarios: usize) {
+    push_decision_lines_with_unused_styled(out, variants, unused_scenarios, Palette::plain());
+}
+
+pub fn push_decision_lines_with_unused_styled(out: &mut String, variants: &[VariantComparison], unused_scenarios: usize, p: Palette) {
+    let pipe = p.pipe();
     for v in variants.iter().filter(|v| v.is_baseline) {
         if let Some(observed) = &v.observed {
-            let _ = writeln!(out, "  {}", observed.line(&v.variant_name));
+            let _ = writeln!(out, "  {}", p.dim(&observed.line(&v.variant_name)));
         }
     }
     for v in variants.iter().filter(|v| !v.is_baseline) {
         let Some(e) = &v.evidence else {
             let reason = if v.verdict == "ERROR" {
-                "comparison unavailable │ execution or scoring failed"
+                format!("{} {pipe} execution or scoring failed", p.bold_red("comparison unavailable"))
             } else {
-                "insufficient evidence │ no matched scored trials"
+                format!("{} {pipe} no matched scored trials", p.yellow("insufficient evidence"))
             };
-            let _ = writeln!(out, "  {}: {reason}", v.variant_name);
+            let _ = writeln!(out, "  {}: {reason}", p.bold(&v.variant_name));
             continue;
         };
-        let _ = writeln!(out, "  {}: {}", v.variant_name, evidence_line(e));
+        let _ = writeln!(out, "  {}: {}", p.bold(&v.variant_name), style_evidence_line(e, p));
         if let Some(observed) = &e.observed {
-            let _ = writeln!(out, "      {}", observed_line(observed));
+            let _ = writeln!(out, "      {}", p.dim(&observed_line(observed)));
             if let Some(missing) = missing_line(observed) {
-                let _ = writeln!(out, "      {missing}");
+                let _ = writeln!(out, "      {}", style_missing_line(&missing, p));
             }
         }
-        let _ = writeln!(out, "      {}", release_line(e));
+        let _ = writeln!(out, "      {}", style_release_line(e, p));
         if v.critical.is_some_and(|c| c.failed > 0) {
-            let _ = writeln!(out, "      next: Fix the failed critical check before collecting more evidence.");
+            let _ = writeln!(out, "      {} Fix the failed critical check before collecting more evidence.", p.cyan("next:"));
         } else if let Some(next) = next_sentence_with_unused(e, unused_scenarios) {
-            let _ = writeln!(out, "      next: {next}");
+            let _ = writeln!(out, "      {} {next}", p.cyan("next:"));
         }
     }
     for v in variants {
@@ -1089,8 +1334,8 @@ pub fn push_decision_lines_with_unused(out: &mut String, variants: &[VariantComp
             };
             let _ = writeln!(
                 out,
-                "  {}: guards blocked {} tool call(s) in {} episode(s) ({} passed after block, {} failed{wrong_suffix}) │ passed without a block {:.1}%",
-                v.variant_name,
+                "  {}: guards blocked {} tool call(s) in {} episode(s) ({} passed after block, {} failed{wrong_suffix}) {pipe} passed without a block {:.1}%",
+                p.bold(&v.variant_name),
                 g.blocked_calls,
                 g.intervened_episodes,
                 g.passed_after_block,
@@ -1101,7 +1346,7 @@ pub fn push_decision_lines_with_unused(out: &mut String, variants: &[VariantComp
     }
     for v in variants {
         if let Some(c) = &v.critical {
-            let _ = writeln!(out, "  {}", critical_line(&v.variant_name, c));
+            let _ = writeln!(out, "  {}", style_critical_line(&v.variant_name, c, p));
         }
     }
 }
@@ -1123,11 +1368,17 @@ pub fn metric_line(m: &MetricDiff) -> String {
 
 /// Everything `rsim run` prints about sets: one table and its paired lines per set.
 pub fn push_sets(out: &mut String, sets: &[SetSummary]) {
+    push_sets_styled(out, sets, Palette::plain());
+}
+
+pub fn push_sets_styled(out: &mut String, sets: &[SetSummary], p: Palette) {
+    let pipe = p.pipe();
     for s in sets {
-        let _ = writeln!(out, "\n  Set \"{}\" │ {} scenarios │ {} clusters", s.set, s.scenarios, s.clusters);
-        push_variant_table(out, &s.variants);
-        push_paired_lines(out, &s.variants);
-        push_decision_lines(out, &s.variants);
+        let _ =
+            writeln!(out, "\n  {} {pipe} {} scenarios {pipe} {} clusters", p.bold(&format!("Set \"{}\"", s.set)), s.scenarios, s.clusters);
+        push_variant_table_styled(out, &s.variants, p);
+        push_paired_lines_styled(out, &s.variants, p);
+        push_decision_lines_with_unused_styled(out, &s.variants, 0, p);
     }
 }
 

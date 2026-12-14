@@ -64,7 +64,7 @@ existing automatic Release workflow described above.
   both `npm-tarballs-*` artifacts. Each registry gets five platform packages
   and one launcher pinned to those versions. The pack job installs the Linux
   x64 tarballs offline and checks the binary version and notices.
-- [ ] On each supported platform, try the actual binary and the [calendar example](../README.md#quickstart)
+- [ ] On each supported platform, try the actual binary and the [calendar example](../README.md#run-your-first-check-offline)
   from a clean directory. Expect exit 1 and an HTML report showing the extra edit.
   Check that no credentials or user configuration were required.
 

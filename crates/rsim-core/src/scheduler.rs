@@ -515,7 +515,17 @@ pub async fn execute_run_observed(
     if !opts.quiet
         && let Some(ref est) = pre_run
     {
-        eprintln!("  {}", pre_run_line(est, unused_scenarios));
+        let line = pre_run_line(est, unused_scenarios);
+        let p = crate::comparison::Palette::stderr();
+        if p.is_enabled() {
+            if let Some(rest) = line.strip_prefix("plan: ") {
+                eprintln!("  {} {}", p.dim_cyan("plan:"), p.dim(rest));
+            } else {
+                eprintln!("  {}", p.dim(&line));
+            }
+        } else {
+            eprintln!("  {line}");
+        }
     }
 
     // 2. Compile SQLite world template once

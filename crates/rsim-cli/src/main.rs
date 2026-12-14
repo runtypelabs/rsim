@@ -5,13 +5,13 @@
 //! - `2`: invalid usage, spec error, or runtime error
 //! - `3`: insufficient evidence: the comparison had too little data to meet its decision or show a regression
 
+mod style;
+
 use anyhow::{Context, Result, anyhow};
 use clap::{Parser, Subcommand, ValueEnum};
-use rsim_core::comparison::{
-    diff_run_dirs, push_decision_lines_with_unused, push_paired_lines, push_sets, push_variant_table, run_release_line,
-};
+use rsim_core::comparison::diff_run_dirs;
 use rsim_core::evidence::{
-    Outcome, check_margin, critical_line, evidence_line, failed_critical, missing_line, next_sentence, observed_line, release_line,
+    Outcome, check_margin, evidence_line, failed_critical, missing_line, next_sentence, observed_line, release_line,
 };
 use rsim_core::grader::GradeStatus;
 use rsim_core::guards::{GuardCallRecord, RuntimeGuard, verify_guard_set};
@@ -31,7 +31,6 @@ use rsim_core::target::kill_tracked_children;
 use rsim_core::trace_replay::TraceSeedSpec;
 use serde_json::json;
 use std::collections::{BTreeMap, HashMap};
-use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -1021,40 +1020,21 @@ impl ForkArgs {
                 }))?
             );
         } else {
-            println!(
-                "fork {} @ turn {turn}: original={} -> forked={} (turns={}, tool_calls={}, cost=${:.4})",
-                pack.episode.episode_id,
-                episode_label(&pack.episode),
-                episode_label(&forked),
-                forked.turns.len(),
-                forked.tool_calls.len(),
-                forked.cost_usd
+            let p = style::Palette::stdout();
+            print!(
+                "{}",
+                style::format_fork_summary(
+                    &pack.episode.episode_id,
+                    turn,
+                    episode_label(&pack.episode),
+                    episode_label(&forked),
+                    &forked,
+                    p,
+                )
             );
-            if let Some(report) = &forked.fork {
-                let money = |cost: Option<f64>| cost.map_or_else(|| "unknown".to_owned(), |v| format!("${v:.6}"));
-                println!(
-                    "  {} seed={} prefix={} incremental={} total equivalent={} remaining episode budget={} fresh run budget={}",
-                    match report.mode {
-                        rsim_core::pack::ForkMode::Reproduce => "reproduce",
-                        rsim_core::pack::ForkMode::Resample => "resample",
-                        rsim_core::pack::ForkMode::Counterfactual => "counterfactual",
-                    },
-                    report.seed,
-                    money(report.prefix_cost_usd),
-                    money(Some(report.incremental_cost_usd)),
-                    money(report.total_equivalent_cost_usd),
-                    money(report.remaining_episode_budget_usd),
-                    money(Some(report.fresh_run_budget_usd))
-                );
-                for limit in &report.limitations {
-                    println!("  limitation: {limit}");
-                }
-            }
-            if let Some(provenance) = &forked.provenance {
-                println!("  {}", provenance.line());
-            }
             if let Some(ref err) = forked.error {
-                eprintln!("  error: {err}");
+                let err_p = style::Palette::stderr();
+                eprintln!("  {} {err}", err_p.bold_red("error:"));
             }
         }
         if forked.grade.status == GradeStatus::ScoringFailed {
@@ -1162,62 +1142,7 @@ impl DiffArgs {
         if json_mode {
             println!("{}", serde_json::to_string_pretty(&summary)?);
         } else {
-            println!(
-                "diff {} ({}) vs {} ({}):",
-                summary.baseline_variant, summary.baseline_dir, summary.candidate_variant, summary.candidate_dir
-            );
-            match &summary.evidence {
-                Some(e) => {
-                    println!(
-                        "  {:.1}% -> {:.1}% (delta {:+.1}%, pairs={}, W/L/T={}/{}/{})",
-                        summary.baseline_pass_rate * 100.0,
-                        summary.candidate_pass_rate * 100.0,
-                        summary.paired_delta * 100.0,
-                        summary.paired_episodes,
-                        summary.wins,
-                        summary.losses,
-                        summary.ties
-                    );
-                    println!("  {}", evidence_line(e));
-                    if let Some(observed) = &e.observed {
-                        println!("      {}", observed_line(observed));
-                        if let Some(missing) = missing_line(observed) {
-                            println!("      {missing}");
-                        }
-                    }
-                    println!("      {}", run_release_line(&summary.release));
-                    if summary.critical_failures.is_empty()
-                        && let Some(next) = next_sentence(e)
-                    {
-                        println!("      next: {next}");
-                    }
-                }
-                None => {
-                    println!("  {}: the two runs share no scored (scenario, trial) pair", Outcome::InsufficientEvidence.words());
-                    if let Some(missing) = summary.missing {
-                        println!("      {}", missing.line(summary.scheduled_pairs));
-                    }
-                    println!("      {}", run_release_line(&summary.release));
-                }
-            }
-            if summary.includes_reuse {
-                println!("  reused data are not independent new evidence");
-            }
-            if summary.search_only {
-                println!("  exploratory or unknown design: rerun a fixed-horizon full comparison with fresh data (--no-cache) to confirm");
-            }
-            if let Some(c) = &summary.critical {
-                println!("  {}", critical_line(&summary.candidate_variant, c));
-            }
-            if !summary.critical_failures.is_empty() {
-                println!("  critical failures: {}", summary.critical_failures.join(", "));
-            }
-            if !summary.regressions.is_empty() {
-                println!("  trials only the baseline passed: {}", summary.regressions.join(", "));
-            }
-            if !summary.improvements.is_empty() {
-                println!("  trials only the candidate passed: {}", summary.improvements.join(", "));
-            }
+            print!("{}", style::format_diff_summary(&summary, style::Palette::stdout()));
         }
         Ok(if summary.critical_failures.is_empty() { outcome_exit_code(summary.outcome) } else { ExitCode::from(1) })
     }
@@ -1395,53 +1320,7 @@ fn validate_statistics(
 }
 
 fn print_run_summary(report: &RunReport) {
-    let mut out = String::new();
-    let _ = writeln!(
-        out,
-        "\nrsim {} ({}) │ {} episodes ({} cached, {} pruned) │ {:.2}s │ ${:.4}",
-        report.spec_name,
-        report.run_id,
-        report.completed_episodes,
-        report.cache_hits,
-        report.pruned_episodes,
-        report.wall_ms as f64 / 1_000.0,
-        report.total_cost_usd
-    );
-    push_variant_table(&mut out, &report.variants);
-    for v in &report.variants {
-        if let Some(reason) = &v.prune_reason {
-            out.push_str(&format!("  {}: {reason}; {} episodes skipped; saved cost unknown\n", v.variant_id, v.pruned_episodes));
-        }
-    }
-    push_paired_lines(&mut out, &report.variants);
-    push_decision_lines_with_unused(&mut out, &report.variants, report.unused_scenarios);
-    if let Some(step) = &report.next_step
-        && matches!(step.action.as_str(), "SHIP_WINNER" | "DECISION_MET" | "CONFIRM_END_TO_END")
-    {
-        out.push_str(&format!("  advice: {}\n", step.rationale));
-    }
-    if !report.sets.is_empty() {
-        push_sets(&mut out, &report.sets);
-    }
-    if let Some(ref rf) = report.request_fidelity {
-        let _ = writeln!(out, "  First request matched the recording in {} of {} replay episodes.", rf.matched, rf.episodes);
-    }
-    if let Some(scope) = &report.scope {
-        let _ = writeln!(out, "  {}", scope.episodes_line());
-    }
-    if let Some(ref release) = report.release {
-        out.push_str(&format!("  {}\n", run_release_line(release)));
-    }
-    for w in &report.warnings {
-        let _ = writeln!(out, "  warning: {w}");
-    }
-    if let Some(ref html) = report.html_report {
-        let _ = writeln!(out, "  html: {html}");
-    }
-    if let Some(ref dir) = report.run_dir {
-        let _ = writeln!(out, "  out:  {dir}");
-    }
-    print!("{out}");
+    print!("{}", style::format_run_summary(report, style::Palette::stdout()));
 }
 
 fn parse_validator_arg(raw: &str) -> Result<rsim_core::spec::AssertionSpec> {
