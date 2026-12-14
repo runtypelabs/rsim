@@ -6,4 +6,30 @@ node_modules
 /dist
 /scripts/__pycache__/
 /.claude/settings.local.json
+/.claude/worktrees/
 /junit.xml
+
+# Local credentials
+.env
+.env.*
+!.env.example
+!.env.sample
+
+# Local runs, including custom --out-dir paths
+.rsim-out/
+.rsim-cache.sqlite
+.rsim-cache.sqlite-*
+episodes.jsonl
+episodes.*.partial.jsonl
+*.simpack.json
+report.json
+report.html
+
+# Captures and replay outputs from the README
+seeds.jsonl
+*-seeds.jsonl
+/otlp-traces/
+/draft.toml
+/replay.toml
+/replay.json
+/regrade-receipt.json

@@ -4,7 +4,8 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync,
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { after, describe, test } from 'node:test'
-import { executableFor, fillLauncher, fillPlatformPackage, hostTarget } from './rsim-npm-package.mjs'
+import { fileURLToPath } from 'node:url'
+import { executableFor, fillLauncher, fillPlatformPackage, hostTarget, PLATFORM_TARGETS } from './rsim-npm-package.mjs'
 
 const binary = process.env.RSIM_TEST_BINARY
 const scratch = mkdtempSync(join(tmpdir(), 'rsim-npm-'))
@@ -22,6 +23,44 @@ function run(launcher, args, env = {}) {
   if (!('RSIM_BINARY' in env)) delete environment.RSIM_BINARY
   return spawnSync(process.execPath, [launcher, ...args], { encoding: 'utf8', env: environment })
 }
+
+test('private and GitHub Packages modes never opt into the public registry', () => {
+  assert.throws(() => fillLauncher({ out: join(scratch, 'conflict'), public: true, npmjs: true }), /--public or --npmjs/)
+  for (const publishable of [false, true]) {
+    const out = join(scratch, publishable ? 'github' : 'private')
+    fillLauncher({ out, public: publishable })
+    const manifest = JSON.parse(readFileSync(join(out, 'package.json'), 'utf8'))
+    assert.equal(manifest.private, publishable ? undefined : true)
+    assert.equal(manifest.publishConfig.registry, 'https://npm.pkg.github.com')
+    assert.equal(manifest.publishConfig.access, undefined)
+  }
+})
+
+test('--npmjs prepares the launcher and all five native packages with a license', () => {
+  const generator = fileURLToPath(new URL('./rsim-npm-package.mjs', import.meta.url))
+  const license = readFileSync(new URL('../LICENSE', import.meta.url))
+  const version = '9.8.7'
+  function generate(name, ...args) {
+    const out = join(scratch, 'npmjs', name)
+    const result = run(generator, [...args, '--npmjs', '--version', version, '--out', out])
+    assert.equal(result.status, 0, result.stderr)
+    const manifest = JSON.parse(readFileSync(join(out, 'package.json'), 'utf8'))
+    assert.equal(manifest.name, `@runtypelabs/${name}`)
+    assert.equal(manifest.version, version)
+    assert.equal(manifest.private, undefined)
+    assert.equal(manifest.publishConfig.registry, 'https://registry.npmjs.org/')
+    assert.equal(manifest.publishConfig.access, 'public')
+    assert.equal(manifest.license, 'MIT')
+    assert.deepEqual(readFileSync(join(out, 'LICENSE')), license)
+    return manifest
+  }
+  const launcher = generate('rsim', 'launcher')
+  for (const target of Object.values(PLATFORM_TARGETS)) {
+    const platform = generate(`rsim-${target}`, 'platform', '--target', target, '--binary', generator)
+    assert.equal(launcher.optionalDependencies[platform.name], version)
+    assert.deepEqual(platform.publishConfig.executableFiles, [`./bin/${executableFor(target)}`])
+  }
+})
 
 describe('filled manifests', { skip: !binary && 'set RSIM_TEST_BINARY to a built rsim' }, () => {
   test('the launcher pins every platform package to its own version and is publishable', () => {

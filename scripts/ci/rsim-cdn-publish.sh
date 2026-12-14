@@ -35,7 +35,7 @@ immutable() {
 printf '{"reserved":"rsim"}\n' > "$tmp/claim"
 immutable rsim/cli.json "$tmp/claim" application/json
 for file in "$prefix"/*/rsim; do immutable "$file" "$file" application/octet-stream; done
-for file in "$prefix"/{SHA256SUMS,SHA256SUMS.minisig,install.sh}; do immutable "$file" "$file" 'text/plain; charset=utf-8'; done
+for file in "$prefix"/{LICENSE.txt,SHA256SUMS,SHA256SUMS.minisig,install.sh}; do immutable "$file" "$file" 'text/plain; charset=utf-8'; done
 
 should_advance() {
   node -e '

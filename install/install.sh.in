@@ -35,6 +35,7 @@ rsim_install() {
   [[ "$("$tmp/rsim" --version)" = "rsim $version" ]] || { echo 'rsim: unexpected binary version' >&2; return 1; }
   mv -f -- "$tmp/rsim" "$dir/rsim"
   printf 'Installed rsim %s at %s/rsim\n' "$version" "$dir"
+  printf 'License and third-party notices: %s/%s/LICENSE.txt\n' "$site" "$version"
   case ":$PATH:" in *":$dir:"*) ;; *) printf 'Add %s to PATH to run rsim by name.\n' "$dir" ;; esac
 }
 
