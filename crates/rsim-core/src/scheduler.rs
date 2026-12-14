@@ -515,7 +515,16 @@ pub async fn execute_run_observed(
     if !opts.quiet
         && let Some(ref est) = pre_run
     {
-        eprintln!("  {}", pre_run_line(est, unused_scenarios));
+        let line = pre_run_line(est, unused_scenarios);
+        if stderr_color_enabled() {
+            if let Some(rest) = line.strip_prefix("plan: ") {
+                eprintln!("  \x1b[2;36mplan:\x1b[0m \x1b[2m{rest}\x1b[0m");
+            } else {
+                eprintln!("  \x1b[2m{line}\x1b[0m");
+            }
+        } else {
+            eprintln!("  {line}");
+        }
     }
 
     // 2. Compile SQLite world template once
@@ -1460,6 +1469,23 @@ fn write_partial_episodes(path: &Path, records: &[EpisodeRecord]) -> Result<()> 
     }
     writer.flush()?;
     Ok(())
+}
+
+fn stderr_color_enabled() -> bool {
+    use std::io::IsTerminal as _;
+    if let Some(force) = std::env::var_os("CLICOLOR_FORCE")
+        && !force.is_empty()
+        && force != "0"
+    {
+        return true;
+    }
+    if std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty())
+        || std::env::var_os("CLICOLOR").is_some_and(|v| v == "0")
+        || std::env::var_os("TERM").is_some_and(|v| v == "dumb")
+    {
+        return false;
+    }
+    std::io::stderr().is_terminal()
 }
 
 pub(crate) fn stable_seed(scenario_id: &str, trial: usize) -> u64 {

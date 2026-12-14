@@ -1,7 +1,13 @@
 # Check the consequence before the wording
 
-Run [the offline examples](../README.md#try-four-failure-cases-offline) from
-the checkout. The paths below are relative to the printed `evidence` directory.
+Run the four offline failure lessons from a checkout (requires Python 3.9+, Git, Rust, and loopback on macOS or Linux):
+
+```sh
+scripts/control_rsim.py build
+RSIM_OFFLINE=1 RSIM_PRICING_SOURCE=none scripts/control_rsim.py lessons --json
+```
+
+The paths below are relative to the printed `evidence` directory (start with `calendar/report.html`).
 Each run has a `run.json.log` with the command and exit code, a `report.html`
 and the underlying `episodes.jsonl`. These are synthetic conversations. The
 [mock](../crates/rsim-core/src/llm.rs) takes the first matching rule; the SQL
