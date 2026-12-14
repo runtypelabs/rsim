@@ -23,7 +23,7 @@ fork ep_ae81b4a2103e @ turn 0: original=FAIL -> forked=PASS (turns=1, tool_calls
 
 ### Fork modes and metadata
 
-Inspect `forked_episode.fork` (or top-level `fork` in `--out` / `--json`). Every fork records `base_episode_id`, `base_scope`, `turn`, and a mode:
+Inspect `forked_episode.fork` in `--json` stdout, or top-level `fork` in the file written by `--out`. Every fork records `base_episode_id`, `base_scope`, `turn`, and a mode:
 
 - **`reproduce`** — unchanged deterministic continuation attempt (not a measured match). Requires the same `rsim` build, deterministic SQLite and mock fixtures, stable prompts/prices, and no timing-dependent decisions. Seeded mock probability rules repeat the same draws; cache expiry, scheduling races, wall times, IDs, and deadlines are not reproduced.
 - **`resample`** — do not assume identical output. Check `limitations`: live model calls, wire hooks, grading callbacks, provider state, rate windows, missing legacy checkpoints, and external targets can all diverge. JSON targets restore their last explicit state, not process memory, filesystems, or remote services — re-execution can repeat real side effects.
