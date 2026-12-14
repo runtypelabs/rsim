@@ -1,4 +1,8 @@
 name: Release
+run-name: >-
+  ${{ github.ref_type == 'tag' && !contains(github.ref_name, '-') && !contains(github.ref_name, '+')
+      && (github.event_name == 'push' || inputs.dry_run == false)
+      && format('Publish {0}', github.ref_name) || format('Rehearse {0}', github.ref_name) }}
 
 on:
   push:
