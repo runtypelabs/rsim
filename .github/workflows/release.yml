@@ -1,4 +1,8 @@
 name: Release
+run-name: >-
+  ${{ github.ref_type == 'tag' && !contains(github.ref_name, '-') && !contains(github.ref_name, '+')
+      && (github.event_name == 'push' || inputs.dry_run == false)
+      && format('Publish {0}', github.ref_name) || format('Rehearse {0}', github.ref_name) }}
 
 on:
   push:
@@ -9,6 +13,14 @@ on:
         description: Build and pack without publishing
         type: boolean
         default: true
+      publish_github_packages:
+        description: Also publish to GitHub Packages
+        type: boolean
+        default: false
+      notify_core:
+        description: Also dispatch the downstream runner release
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -25,11 +37,14 @@ jobs:
     timeout-minutes: 5
     outputs:
       version: ${{ steps.version.outputs.version }}
+      publish: ${{ steps.version.outputs.publish }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - id: version
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
         run: |
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
           test -n "$version"
@@ -38,6 +53,12 @@ jobs:
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
+          publish=false
+          if [[ "$GITHUB_REF_TYPE" == tag && "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ &&
+                ( "$GITHUB_EVENT_NAME" == push || "$DRY_RUN" == false ) ]]; then
+            publish=true
+          fi
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
 
   build:
     name: Build ${{ matrix.target }}
@@ -157,8 +178,8 @@ jobs:
 
   release:
     name: GitHub Release
-    needs: [version, build, build-runner]
-    if: github.ref_type == 'tag'
+    needs: [version, build, build-runner, pack]
+    if: needs.version.outputs.publish == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -174,6 +195,10 @@ jobs:
         with:
           name: runner-x86_64-unknown-linux-musl
           path: runner-binary
+      - uses: actions/download-artifact@v4
+        with:
+          name: binary-licenses
+          path: assets
       - name: Checksums
         id: checksums
         run: |
@@ -187,7 +212,7 @@ jobs:
             fi
           done
           cp runner-binary/rsim-runner assets/rsim-runner-x86_64-unknown-linux-musl
-          (cd assets && sha256sum rsim-* > SHA256SUMS)
+          (cd assets && sha256sum rsim-* LICENSE.txt > SHA256SUMS)
           runner_sha="$(sha256sum assets/rsim-runner-x86_64-unknown-linux-musl | awk '{print $1}')"
           echo "runner_sha256=$runner_sha" >> "$GITHUB_OUTPUT"
       - uses: softprops/action-gh-release@v2
@@ -195,17 +220,14 @@ jobs:
           files: |
             assets/rsim-*
             assets/SHA256SUMS
+            assets/LICENSE.txt
           generate_release_notes: true
 
-  npm:
-    name: Publish GitHub Packages
+  pack:
+    name: Pack GitHub Packages and public npm tarballs
     needs: [version, build]
-    if: github.ref_type == 'tag' && inputs.dry_run != true
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    permissions:
-      contents: read
-      packages: write
     steps:
       - uses: actions/checkout@v4
         with:
@@ -213,39 +235,133 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-          registry-url: https://npm.pkg.github.com
-          scope: '@runtypelabs'
       - uses: actions/download-artifact@v4
         with:
           pattern: rsim-*
           path: binaries
-      - name: Pack platform packages
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: '1.100.1'
+      - name: Collect licenses for the release binaries
+        run: |
+          cargo fetch --locked
+          python3 scripts/ci/rsim-notices.py > binaries/LICENSE.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: binary-licenses
+          path: binaries/LICENSE.txt
+          if-no-files-found: error
+      - name: Pack five platform packages and launcher per registry
         env:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
-          mkdir -p packed
-          for target in aarch64-apple-darwin x86_64-apple-darwin aarch64-unknown-linux-musl x86_64-unknown-linux-musl x86_64-pc-windows-msvc; do
-            file=rsim
-            case "$target" in *windows*) file=rsim.exe ;; esac
-            node scripts/rsim-npm-package.mjs platform \
-              --target "$target" --binary "binaries/rsim-$target/$file" \
-              --version "$VERSION" --public
-            (cd "packages/rsim-$target" && npm pack --pack-destination ../../packed)
-          done
-          node scripts/rsim-npm-package.mjs launcher --version "$VERSION" --public
-          (cd packages/rsim && npm pack --pack-destination ../../packed)
+          bash scripts/ci/rsim-npm-pack.sh "$VERSION" binaries packed/github --public
+          bash scripts/ci/rsim-npm-pack.sh "$VERSION" binaries packed/npmjs --npmjs
+      - name: Install and run the packed Linux CLI offline
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          prefix="$RUNNER_TEMP/rsim-npm"
+          npm install --offline --ignore-scripts --no-audit --no-fund --prefix "$prefix" \
+            ./packed/npmjs/platform/*-x86_64-unknown-linux-musl-*.tgz ./packed/npmjs/launcher/*.tgz
+          test "$("$prefix/node_modules/.bin/rsim" --version)" = "rsim $VERSION"
+          cmp binaries/LICENSE.txt "$prefix/node_modules/@runtypelabs/rsim-x86_64-unknown-linux-musl/LICENSE"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: npm-tarballs-github
+          path: packed/github/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: npm-tarballs-npmjs
+          path: packed/npmjs/
+          if-no-files-found: error
+
+  npm:
+    name: Publish GitHub Packages
+    needs: [version, pack]
+    if: needs.version.outputs.publish == 'true' && (github.event_name == 'push' || inputs.publish_github_packages == true)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          registry-url: https://npm.pkg.github.com
+          scope: '@runtypelabs'
+      - uses: actions/download-artifact@v4
+        with:
+          name: npm-tarballs-github
+          path: packed
       - name: Publish
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          for tarball in packed/*.tgz; do
-            npm publish "./$tarball" --tag latest
+          for tarball in packed/platform/*.tgz packed/launcher/*.tgz; do
+            npm publish "./$tarball" --tag latest --ignore-scripts
           done
+
+  npmjs:
+    name: Publish public npm packages
+    needs: [version, pack, release, cdn-production]
+    if: >-
+      needs.version.outputs.publish == 'true' &&
+      github.repository == 'runtypelabs/rsim' &&
+      github.event.repository.visibility == 'public' &&
+      vars.RSIM_NPMJS_VERSION == needs.version.outputs.version
+    environment: npm-production
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@v4
+        with:
+          name: npm-tarballs-npmjs
+          path: packed
+      - name: Publish platform packages before the launcher via trusted publishing
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          registry=https://registry.npmjs.org
+          for tarball in packed/platform/*.tgz packed/launcher/*.tgz; do
+            manifest=$(tar -xOf "$tarball" package/package.json)
+            name=$(jq -er '.name' <<< "$manifest")
+            test "$(jq -er '.version' <<< "$manifest")" = "$VERSION"
+            status=$(curl -sS --retry 3 -o metadata.json -w '%{http_code}' "$registry/${name/\//%2f}/$VERSION")
+            case "$status" in
+              200)
+                digest=$(openssl dgst -sha512 -binary "$tarball" | openssl base64 -A)
+                if [[ "$(jq -er '.dist.integrity' metadata.json)" != "sha512-$digest" ]]; then
+                  echo "::error::$name@$VERSION already exists with different contents"
+                  exit 1
+                fi
+                echo "Already published: $name@$VERSION (verified)"
+                ;;
+              404) npm publish "./$tarball" --access public --provenance --ignore-scripts --registry="$registry/" ;;
+              *) echo "::error::Unexpected registry response: $status"; exit 1 ;;
+            esac
+          done
+      - name: Verify a clean install from public npm
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          prefix="$RUNNER_TEMP/rsim-npm"
+          npm install --prefix "$prefix" --ignore-scripts --no-audit --no-fund \
+            --registry=https://registry.npmjs.org/ "@runtypelabs/rsim@$VERSION"
+          test "$("$prefix/node_modules/.bin/rsim" --version)" = "rsim $VERSION"
 
   cdn-staging:
     name: Publish staging installer (get.runtype-staging.com)
-    needs: [version, build]
-    if: github.ref_type == 'tag' && inputs.dry_run != true
+    needs: [version, build, pack]
+    if: needs.version.outputs.publish == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: cli-dist-staging
@@ -260,6 +376,10 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           pattern: rsim-*
+          path: binaries
+      - uses: actions/download-artifact@v4
+        with:
+          name: binary-licenses
           path: binaries
       - name: Assemble and sign installer layout
         env:
@@ -297,8 +417,8 @@ jobs:
 
   cdn-production:
     name: Publish production installer (get.runtype.com)
-    needs: [version, build, cdn-staging]
-    if: github.ref_type == 'tag' && inputs.dry_run != true
+    needs: [version, build, cdn-staging, release]
+    if: needs.version.outputs.publish == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: cli-dist-production
@@ -313,6 +433,10 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           pattern: rsim-*
+          path: binaries
+      - uses: actions/download-artifact@v4
+        with:
+          name: binary-licenses
           path: binaries
       - name: Assemble and sign installer layout
         env:
@@ -351,7 +475,7 @@ jobs:
   notify-core:
     name: Notify runtypelabs/core to repin hosted container
     needs: [version, release]
-    if: github.ref_type == 'tag' && inputs.dry_run != true
+    if: needs.version.outputs.publish == 'true' && (github.event_name == 'push' || inputs.notify_core == true)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

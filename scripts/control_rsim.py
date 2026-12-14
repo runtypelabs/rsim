@@ -138,6 +138,14 @@ def verify(name, report, episodes):
             require(calls[-1]["output"] == episode["final_world_tables"]["issues"] == rows, f"Wrong final issue rows: {key}")
 
 
+def verify_live_replay_usage(episode, cell):
+    """A failed call can leave positive totals from earlier turns. Never count them as complete."""
+    usage = episode.get("usage") or {}
+    require(not episode.get("error") and all(usage.get(k, 0) > 0 for k in ("input_tokens", "output_tokens")),
+            f"{cell}: live episode failed or usage incomplete; check the engine and require positive "
+            "usage.prompt_tokens and usage.completion_tokens on every reply")
+
+
 def verify_replay_costs(totals):
     """Both approaches acquire the baseline once. Reusing a prefix is not a new charge."""
     base = totals["base_acquisition"]["usd"]
@@ -216,6 +224,9 @@ def journey(name, folder):
                 and fork["incremental_cost_usd"] == child["cost_usd"]
                 and abs(fork["total_equivalent_cost_usd"] - fork["prefix_cost_usd"] - child["cost_usd"]) < 1e-10,
                 "Wrong fork costs")
+
+        calibrate_help = subprocess.run([BINARY, "calibrate", "--help"], capture_output=True, check=True)
+        require(b"--suite" in calibrate_help.stdout and b"--out" in calibrate_help.stdout, "Missing statistical validation suite")
         cmd = [BINARY, "diff", folder, folder, "--json"]
         ambiguous = subprocess.run(cmd, capture_output=True)
         require(ambiguous.returncode == 2, "Multi-variant diff did not require an explicit selection")

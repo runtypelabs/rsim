@@ -572,6 +572,9 @@ impl LlmBackend {
                 let parsed = self.read_upstream_json(resp, provider_tag).await?;
                 let billed = headers.get("x-runtype-cost-microusd").and_then(|v| v.to_str().ok()).and_then(|raw| raw.trim().parse().ok());
                 let usage = self.meter_billed(WireProtocol::OpenAiChat, model, &parsed, billed);
+                if (usage.input_tokens == 0 || usage.output_tokens == 0) && std::env::var("RSIM_REQUIRE_CHAT_USAGE").as_deref() == Ok("1") {
+                    return Err(anyhow!("expected positive usage.prompt_tokens and usage.completion_tokens on every chat reply"));
+                }
                 return Ok(LlmResponse { retries, backoff_ms, ..LlmResponse::ok(parsed, usage, start) });
             };
             retries = retries.saturating_add(1);

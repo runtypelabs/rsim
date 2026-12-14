@@ -10,6 +10,20 @@ For ease of composition and use by agents, every command supports `--json` mode 
 
 [Examples](#examples) · [Offline lessons](#try-four-failure-cases-offline) · [Checks](#writing-and-composing-checks) · [Testing an existing agent](#testing-an-existing-agent) · [Debugging and regrading saved runs](#debugging-and-regrading-saved-runs) · [CI and exit codes](#ci-and-exit-codes) · [Commands](#commands) · [Limitations](#limitations) · [Install](#install)
 
+## Quickstart
+
+[Install rsim](#install), then run the [calendar example](examples/calendar.toml) from a checkout or save that one file as `examples/calendar.toml`. The model is scripted and the SQLite database is local. No API key is required.
+
+```sh
+rsim run examples/calendar.toml --pricing-source none --no-cache --out-dir target/calendar
+```
+
+**Expect exit code `1`.** In `target/calendar/report.html`, compare **One appointment** with **Whole series**. Both confirm 10 AM, but the second also moves next week's appointment. A critical SQL check catches the extra change.
+
+For CI release decisions, [build from source](#build-from-source) or use a release newer than v0.6.5. The v0.6.5 binaries predate the [current release rules](CHANGELOG.md) and can exit `0` when a new build would abstain.
+
+## Demo
+
 ![rsim catching a regression across 60 billing-agent scenarios, inspecting episodes.jsonl with jq, and verifying the fix with rsim fork](assets/demo.gif)
 
 In this demo, a 60-scenario billing suite compares a cached `sonnet-5.5` baseline against a cheaper `haiku-5.5 + compact` variant. Because `pause_workspace` is legitimately allowed on real pause requests, a static guardrail cannot simply ban it; on a hypothetical question (`"If we pause WS-112 for a month, do we keep our saved dashboards? Just asking."`), the compact variant replies politely while pausing the workspace anyway.
@@ -449,7 +463,7 @@ All 11 subcommands accept `--json`. Run `rsim <command> --help` for full flags.
 | `import <INPUTS>...` | Convert OpenTelemetry (OTLP) or Runtype JSON traces into recorded model calls and an optional draft spec |
 | `guards <GUARDS>` | Check tool rules for deadlocks and unreachable tools, or test them against recorded `--traces` |
 | `report <RUN_DIR>` | Rebuild static `report.html` from a saved run directory |
-| `calibrate` | Compare simulated error frequencies with a [Monte Carlo tolerance](docs/calibration.md). This is not a guarantee. |
+| `calibrate` | Compare simulated error frequencies with a [Monte Carlo tolerance](docs/calibration.md). This is not a guarantee. Add `--suite fast` or `--suite extended` and `--out DIR` for [exact checks, coverage and power curves](docs/statistical-validation.md) in JSON and Markdown. |
 
 ## Limitations
 
@@ -473,6 +487,10 @@ rsim --version
 
 The script downloads the prebuilt binary for your platform (`arm64` or `x64`), checks its SHA-256 digest and installs it to `~/.local/bin`. It does not edit your shell profile, so add that directory to `PATH` there to keep `rsim` available in new shells. Set `RSIM_INSTALL_DIR` to install elsewhere. To pin a version, use `https://get.runtype.com/rsim/<version>/install.sh`; each version directory also carries `SHA256SUMS` and a minisign signature in `SHA256SUMS.minisig`.
 
+### Windows x64
+
+Download `rsim-x86_64-pc-windows-msvc.exe` from [GitHub Releases](https://github.com/runtypelabs/rsim/releases/latest), verify it against `SHA256SUMS`, and rename it to `rsim.exe` in a directory on your `PATH`.
+
 ### Build from source
 
 Requires the pinned Rust toolchain in [`rust-toolchain.toml`](rust-toolchain.toml), managed via `rustup`:
@@ -486,14 +504,7 @@ rsim --version
 
 ### Prebuilt npm package (GitHub Packages)
 
-The npm launcher (Node.js `>=20`) is published to GitHub Packages, not the public npm registry, so `npm` needs a GitHub token with `read:packages` to install it. It installs the matching prebuilt platform binary via `optionalDependencies` for macOS (`arm64`, `x64`), Linux (`arm64`, `x64`), and Windows (`x64`), and respects `RSIM_BINARY` if you want to point it at a local build.
-
-```sh
-export NODE_AUTH_TOKEN=<GitHub token with read:packages>
-npm install --global --registry=https://npm.pkg.github.com \
-  --//npm.pkg.github.com/:_authToken="$NODE_AUTH_TOKEN" @runtypelabs/rsim
-rsim --version
-```
+The Node.js launcher (`@runtypelabs/rsim`, Node.js 20+) is available to authenticated GitHub Packages users. Use the native installers above for a token-free install. The launcher uses optional dependencies to select the native binary, or `RSIM_BINARY` to run a local build.
 
 ### Agent skill (`npx skills`)
 

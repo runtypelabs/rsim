@@ -383,23 +383,36 @@ struct DiagnoseArgs {
     json: bool,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+enum CalibrationSuite {
+    Smoke,
+    Fast,
+    Extended,
+}
+
 #[derive(clap::Args)]
 struct CalibrateArgs {
-    /// Number of Monte Carlo replications per regime.
-    #[arg(long, default_value_t = 300)]
-    replications: usize,
-    /// Non-inferiority margin fraction to calibrate against.
-    #[arg(long, default_value_t = 0.05)]
-    margin: f64,
-    /// Family-wise error rate target alpha.
-    #[arg(long, default_value_t = 0.05)]
-    alpha: f64,
+    #[arg(
+        long,
+        value_enum,
+        default_value = "smoke",
+        help = "Suite to run: smoke (six-regime check), fast (seeded validation, the per-change tier) or extended (same checks, more populations and replications)"
+    )]
+    suite: CalibrationSuite,
+    #[arg(long, help = "Monte Carlo replications per regime or cell [default: smoke 300, fast 60, extended 5000]")]
+    replications: Option<usize>,
+    #[arg(long, help = "Non-inferiority margin fraction to calibrate against; smoke suite only [default: 0.05]")]
+    margin: Option<f64>,
+    #[arg(long, help = "Family-wise error rate target alpha; smoke suite only [default: 0.05]")]
+    alpha: Option<f64>,
     /// Deterministic PRNG seed.
     #[arg(long, default_value_t = 0xCA11_B8A7)]
     seed: u64,
     /// Emit JSON calibration report to stdout.
     #[arg(long)]
     json: bool,
+    #[arg(long, value_name = "DIR", help = "Write validation.json and validation.md here; fast and extended suites only")]
+    out: Option<PathBuf>,
 }
 
 fn install_signal_handler(reraise_term: bool) -> CancellationToken {
@@ -1284,7 +1297,22 @@ impl DiagnoseArgs {
 
 impl CalibrateArgs {
     fn execute(self) -> Result<ExitCode> {
-        let Self { replications, margin, alpha, seed, json: json_mode } = self;
+        let Self { suite, replications, margin, alpha, seed, json: json_mode, out } = self;
+        let tier = match suite {
+            CalibrationSuite::Smoke => None,
+            CalibrationSuite::Fast => Some(rsim_core::calibration::Tier::Fast),
+            CalibrationSuite::Extended => Some(rsim_core::calibration::Tier::Extended),
+        };
+        if let Some(tier) = tier {
+            anyhow::ensure!(
+                margin.is_none() && alpha.is_none(),
+                "--margin and --alpha apply to --suite smoke only; the validation suites fix both"
+            );
+            anyhow::ensure!(replications != Some(0), "--replications must be at least 1");
+            return validate_statistics(tier, replications, seed, json_mode, out.as_deref());
+        }
+        anyhow::ensure!(out.is_none(), "--out needs --suite fast or --suite extended");
+        let (replications, margin, alpha) = (replications.unwrap_or(300), margin.unwrap_or(0.05), alpha.unwrap_or(0.05));
         rsim_core::evidence::check_margin(margin).map_err(|e| anyhow!(e))?;
         anyhow::ensure!(alpha.is_finite() && alpha > 0.0 && alpha < 0.5, "--alpha must be in (0, 0.5)");
         let report =
@@ -1318,6 +1346,52 @@ impl CalibrateArgs {
         }
         Ok(if report.all_passed { ExitCode::SUCCESS } else { ExitCode::from(1) })
     }
+}
+
+fn validate_statistics(
+    tier: rsim_core::calibration::Tier,
+    replications: Option<usize>,
+    seed: u64,
+    json_mode: bool,
+    out: Option<&Path>,
+) -> Result<ExitCode> {
+    use rsim_core::calibration::{ValidationConfig, render_markdown, run_validation_suite};
+    let defaults = ValidationConfig::new(tier);
+    let report = run_validation_suite(&ValidationConfig { replications: replications.unwrap_or(defaults.replications), seed, ..defaults })?;
+    if let Some(dir) = out {
+        std::fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;
+        std::fs::write(dir.join("validation.json"), serde_json::to_string_pretty(&report)?)
+            .with_context(|| format!("write validation.json in {}", dir.display()))?;
+        std::fs::write(dir.join("validation.md"), render_markdown(&report))
+            .with_context(|| format!("write validation.md in {}", dir.display()))?;
+    }
+    if json_mode {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else {
+        println!(
+            "rsim calibrate --suite {} (replications={}, seed={}): {}",
+            report.config.tier.name(),
+            report.config.replications,
+            report.config.seed,
+            if report.all_passed { "PASS" } else { "FAIL" }
+        );
+        println!(
+            "  {} of {} gating checks passed: {} enumerated cases, {} Monte Carlo cells, {} negative controls, {} inference paths",
+            report.summary.gating - report.summary.failed.len().min(report.summary.gating),
+            report.summary.gating,
+            report.exact.len(),
+            report.cells.len(),
+            report.controls.len(),
+            report.paths.len()
+        );
+        for failure in &report.summary.failed {
+            println!("  [FAIL] {failure}");
+        }
+        if let Some(dir) = out {
+            println!("  wrote {} and {}", dir.join("validation.json").display(), dir.join("validation.md").display());
+        }
+    }
+    Ok(if report.all_passed { ExitCode::SUCCESS } else { ExitCode::from(1) })
 }
 
 fn print_run_summary(report: &RunReport) {

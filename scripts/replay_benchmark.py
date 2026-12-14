@@ -8,6 +8,7 @@ continuation from a recorded baseline run. The comparison is fixed in the manife
 import argparse
 import collections
 import concurrent.futures
+import contextlib
 import copy
 import fractions
 import http.client
@@ -16,6 +17,7 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -76,8 +78,8 @@ UNAVAILABLE = {
                                   "inside a frozen prefix are unknown. Its cost is reported; consumed tokens exclude it.",
     },
     "live": {
-        "cost_usd": "Local inference has no provider price and no price was assumed. Tokens and durations are measured.",
-        "provider_caching": "Cached-token counts appear only if the local engine reports them; none are inferred.",
+        "cost_usd": "Local inference has no provider price and no price was assumed. Input/output counts come from engine usage; durations are measured.",
+        "provider_caching": "Episode counters cannot distinguish missing cache data from reported zeros.",
         "retained_prefix_tokens": "A recorded run keeps cumulative cost per turn but not tokens per turn, so the tokens "
                                   "inside a frozen prefix are unknown. Consumed tokens exclude it.",
     },
@@ -123,6 +125,8 @@ def category(episode):
 
 def record(arm, task, episode, priced, fraction=None, total_turns=None):
     """The compact row kept for one episode. `usage` and `cost_usd` hold only work this episode performed."""
+    if episode["is_live_llm"]:
+        control_rsim.verify_live_replay_usage(episode, f"{task}/{episode['variant_id']} {arm} trial {episode['trial']}")
     usage, fork = episode["usage"], episode.get("fork") or {}
     kind = category(episode)
     return {
@@ -130,7 +134,8 @@ def record(arm, task, episode, priced, fraction=None, total_turns=None):
         "frozen_turns": fork.get("turn", 0), "total_turns": len(episode["turns"]) if total_turns is None else total_turns,
         "passed": kind == "pass", "category": kind, "errored": kind in UNSCORED,
         "input_tokens": usage["input_tokens"], "output_tokens": usage["output_tokens"],
-        "cache_read_tokens": usage["cache_read_tokens"], "cache_write_tokens": usage["cache_write_tokens"],
+        "cache_read_tokens": None if episode["is_live_llm"] else usage["cache_read_tokens"],
+        "cache_write_tokens": None if episode["is_live_llm"] else usage["cache_write_tokens"],
         "cost_usd": episode["cost_usd"] if priced else None,
         "prefix_cost_usd": fork.get("prefix_cost_usd") if fork and priced else None,
         "duration_ms": episode["duration_ms"], "live": episode["is_live_llm"],
@@ -153,7 +158,7 @@ def ratio(part, whole, digits=4):
 
 
 def tokens(rows):
-    return {name: sum(row[name + "_tokens"] for row in rows) for name in ("input", "output", "cache_read", "cache_write")}
+    return {name: plus(*(row[name + "_tokens"] for row in rows)) for name in ("input", "output", "cache_read", "cache_write")}
 
 
 def failures(rows):
@@ -285,10 +290,8 @@ def analyze(manifest, records):
 
 
 def add_tokens(entries):
-    total = collections.Counter()
-    for entry in entries:
-        total.update(entry["tokens"])
-    return {name: total[name] for name in ("input", "output", "cache_read", "cache_write")}
+    counts = [entry["tokens"] for entry in entries]
+    return {name: plus(*(row[name] for row in counts)) for name in ("input", "output", "cache_read", "cache_write")}
 
 
 def flags(entries):
@@ -543,10 +546,30 @@ def live_spec(spec, base_url, model, alt_model):
     return spec
 
 
-def invoke(argv, env, append):
+def fork_failure(stderr):
+    """Only copy known causes, never arbitrary CLI output (which can include provider credentials)."""
+    flag = re.match(rb"error: unexpected argument '(--[a-z][a-z0-9-]*)' found", stderr)
+    if flag:
+        return "unexpected argument " + flag[1].decode("ascii")
+    stderr = stderr.lower()
+    for cause in ("missing fork checkpoint", "cannot fork at turn", "read simpack", "parse simpack JSON",
+                  "decode world_snapshot_hex", "fork cancelled unexpectedly", "permission denied", "address already in use",
+                  "connection refused", "timed out", "too many open files", "no space left on device"):
+        if cause.lower().encode() in stderr:
+            return cause
+    detail = "unrecognized stderr withheld" if stderr.strip() else "no stderr"
+    return f"{detail}; check the command in commands.jsonl and the matching baseline recording (--keep-raw)"
+
+
+def invoke(argv, env, append, fork_cell=None):
     started = time.perf_counter_ns()
     done = subprocess.run([str(BINARY), *argv], cwd=ROOT, env=env, stdin=subprocess.DEVNULL, capture_output=True)
-    append("commands", {"argv": ["rsim", *argv], "exit": done.returncode, "elapsed_ns": time.perf_counter_ns() - started})
+    command = {"argv": ["rsim", *argv], "exit": done.returncode, "elapsed_ns": time.perf_counter_ns() - started}
+    if fork_cell and (done.returncode not in (0, 1) or not done.stdout.strip()):
+        command["stderr_reason"] = fork_failure(done.stderr)
+    append("commands", command)
+    if "stderr_reason" in command:
+        raise ValueError(f"{fork_cell}: rsim fork failed (exit {done.returncode}): {command['stderr_reason']}")
     return done
 
 
@@ -585,6 +608,17 @@ def check_fork(cell, episode, parent, turn, live):
 
 def execute(manifest, specs, plan, folder, env, live=False, keep_raw=False):
     """Run every task in full, then fork each baseline run at each position for each candidate."""
+    with contextlib.ExitStack() as cleanup:
+        return execute_grid(manifest, specs, plan, folder, env, live, None if keep_raw else cleanup)
+
+
+def remove_raw(folder):
+    if (folder / "packs").exists():
+        shutil.rmtree(folder / "packs")
+    (folder / "episodes.jsonl").unlink(missing_ok=True)
+
+
+def execute_grid(manifest, specs, plan, folder, env, live, cleanup):
     records, jobs = [], collections.defaultdict(list)
     lock = threading.Lock()
 
@@ -598,6 +632,8 @@ def execute(manifest, specs, plan, folder, env, live=False, keep_raw=False):
     for task in (task for task in manifest["tasks"] if task["id"] in plan["tasks"]):
         name, spec, out = task["id"], specs[task["id"]], folder / task["id"]
         out.mkdir(parents=True)
+        if cleanup is not None:
+            cleanup.callback(remove_raw, out)
         (out / "spec.json").write_text(json.dumps(spec, indent=2))
         done = invoke(["run", str(out / "spec.json"), "--trials", str(plan["trials"]), "--strategy", "full", "--no-cache",
                        "--no-html", "--pricing-source", "none", "--quiet", "--out-dir", str(out)], env, append)
@@ -629,12 +665,10 @@ def execute(manifest, specs, plan, folder, env, live=False, keep_raw=False):
         turn = frozen_turns(fraction, turns)
         argv = ["fork", str(pack), "--turn", str(turn), "--system-prompt", variant["system_prompt"], "--json"]
         argv += ["--model", variant["model"]] if variant["model"] != base["model"] else []
-        done = invoke(argv, env, append)
         cell = f"{name}/{variant['id']} trial {parent['trial']} at turn {turn}"
-        if done.stdout.strip():
-            episode = json.loads(done.stdout)["forked_episode"]
-            append("records", record("replay", name, {**episode, "variant_id": variant["id"]}, not live, fraction, turns))
-        require(done.returncode in (0, 1) and done.stdout.strip(), f"{cell}: rsim fork failed (exit {done.returncode})")
+        done = invoke(argv, env, append, fork_cell=cell)
+        episode = json.loads(done.stdout)["forked_episode"]
+        append("records", record("replay", name, {**episode, "variant_id": variant["id"]}, not live, fraction, turns))
         check_fork(cell, episode, parent, turn, live)
 
     plan["replay_elapsed_ns"] = {}
@@ -646,10 +680,6 @@ def execute(manifest, specs, plan, folder, env, live=False, keep_raw=False):
     # rsim writes episodes in completion order; a fixed order makes two runs of the same inputs comparable line by line.
     records.sort(key=lambda row: (plan["tasks"].index(row["task"]), ("base", "full", "replay").index(row["arm"]), row["variant"],
                                   row["fraction"] or 0, row["trial"]))
-    if not keep_raw:
-        for name in plan["tasks"]:
-            shutil.rmtree(folder / name / "packs")
-            (folder / name / "episodes.jsonl").unlink()
     return records
 
 
@@ -717,7 +747,7 @@ def run_live(args, folder):
     manifest.update(mode="live", name=manifest["name"].replace("offline", "live"), labels={
         "model": f"{args.model} served by {args.provider} on loopback" + (f"; replacement {args.alt_model}" if args.alt_model else ""),
         "prices": "none assumed; cost is unavailable"})
-    records = execute(manifest, specs, plan, folder, environment(RSIM_VERIFY_KEY=key or "local", NO_PROXY="*"),
+    records = execute(manifest, specs, plan, folder, environment(RSIM_VERIFY_KEY=key or "local", NO_PROXY="*", RSIM_REQUIRE_CHAT_USAGE="1"),
                       live=True, keep_raw=args.keep_raw)
     summary = finish(manifest, records, folder, plan)
     summary["not_run"] = skipped

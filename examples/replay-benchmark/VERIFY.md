@@ -43,7 +43,9 @@ Require:
 
 The unit tests cover the statistics, the denominators, refused inputs (a non-mock spec offline, fewer than six
 trials, a candidate that differs from the baseline in more than its prompt or model) and, against a loopback stub
-that returns a fixed reply, the wiring and token accounting of the live path.
+that returns a fixed reply, the wiring and token accounting of the live path. Missing usage or a single reply without
+one of the required positive token counts must stop the live benchmark before summary generation. On success, require
+positive input/output counts and `null` cache counts in live benchmark records and totals.
 
 ## Gotchas
 
@@ -52,7 +54,9 @@ that returns a fixed reply, the wiring and token accounting of the live path.
 - There is no pass threshold for fidelity. Exit 1 means a run failed, a record was inconsistent or a control did not
   hold, not that replay was inaccurate.
 - `rsim run` exits 1 or 3 on these specs because the candidates regress; the harness accepts 0, 1 and 3 and refuses 2.
-  `rsim fork` exits 1 for a continuation that fails its checks.
+  `rsim fork` exits 1 for a continuation that fails its checks. For a subprocess failure, inspect `stderr_reason`
+  in `commands.jsonl` and the matching error. Only recognized causes or troubleshooting hints are retained, not raw
+  fork stderr. Even on abort, expect no `packs/` or `episodes.jsonl` unless `--keep-raw` was requested.
 - Forked episodes report `model_calls` and `target_cost_usd` including the restored prefix. The harness reads `usage`
   and `cost_usd`, which hold only the fork's own work, and `fork.prefix_cost_usd` for the retained part.
 - `scripts/control_rsim.py benchmark` is a different, live-only interface benchmark.

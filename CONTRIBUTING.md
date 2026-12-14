@@ -14,7 +14,8 @@ rsim is early and its interfaces are still changing quickly, so the most useful 
 
 1. Fork the repo and create a branch from `main`.
 2. Make your changes and make sure `cargo xtask check` passes.
-3. Open a pull request against `main` and fill in the template. See [Pull requests](#pull-requests) for what we look for.
+3. Add a [changeset](.changeset/README.md) for changes that should appear in release notes.
+4. Open a pull request against `main` and fill in the template. See [Pull requests](#pull-requests) for what we look for.
 
 ## Build and test
 
@@ -94,3 +95,5 @@ This queries local model catalogs without inference. Follow the
 [live verification guide](.claude/skills/verify-rsim/references/features/live.md)
 to opt in to a single synthetic shipment lookup or a multi-interface benchmark.
 Neither is part of `all` or CI.
+
+Maintainers: see the [release checklist](docs/releasing.md) for packaging and publication.

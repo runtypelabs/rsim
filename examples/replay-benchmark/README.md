@@ -31,8 +31,10 @@ Each run writes a new folder `target/verify-rsim-replay-benchmark-*/`:
 | `<task>/spec.json`, `<task>/report.json` | The spec that ran and rsim's own report for the full run |
 | `manifest.json` | The checkout and binary identity, and the headline result |
 
-On an execution abort, inspect the partial JSONL ledgers rather than expecting a summary. Treat raw outputs as private.
-`--keep-raw` also keeps the recorded runs (`packs/`) and full `episodes.jsonl`, which are large.
+On an execution abort, inspect the partial JSONL ledgers rather than expecting a summary. Failed fork commands include
+`stderr_reason`: a known cause from stderr or a troubleshooting hint, never raw fork stderr. Exit 1 with an episode is
+a graded result, not a subprocess failure. Treat outputs as private. Only `--keep-raw` retains the large recordings
+(`packs/`) and full `episodes.jsonl`, including after an abort.
 
 ## What is compared
 
@@ -195,7 +197,11 @@ Expect several thousand model requests at the default six trials; use `--task` t
 - Trials are limited to 6-10 and forks run one at a time.
 - Without `--alt-model` the model-replacement comparisons are listed as not run.
 - Nothing is planted, so there are no controls and full execution, itself a small sample, is the only reference.
-- Cost is `unavailable`: local inference has no provider price and none is assumed. Tokens and durations are measured.
+- Cost is `unavailable`: local inference has no provider price and none is assumed. Durations are measured.
+- Every chat reply must report positive `usage.prompt_tokens` and `usage.completion_tokens`. Live benchmark subprocesses
+  set `RSIM_REQUIRE_CHAT_USAGE=1` to check before aggregation. An episode error or missing, invalid or zero count aborts
+  the benchmark without a summary, even if earlier turns reported usage. Cache counts are `null` because the episode
+  cannot distinguish missing cache data from zero.
 - A fork resamples the model after the frozen turns; provider-side state is not restored. rsim lists such limits in
   each forked episode's `fork.limitations`.
 

@@ -344,6 +344,12 @@ class AnalysisTest(unittest.TestCase):
 
 
 class PreflightTest(unittest.TestCase):
+    def test_cli_argument_diagnostic_excludes_values(self):
+        reason = bench.fork_failure(b"error: unexpected argument '--invalid-mode' found\nAuthorization: Bearer private")
+        self.assertIn("--invalid-mode", reason)
+        self.assertNotIn("private", reason)
+        self.assertNotIn("private", bench.fork_failure(b"error: unexpected argument '--token=private' found"))
+
     def setUp(self):
         self.manifest = bench.load_manifest(bench.MANIFEST)
         self.specs = bench.load_specs(self.manifest, bench.MANIFEST.parent)
@@ -548,17 +554,24 @@ class OfflineRunTest(unittest.TestCase):
         def fail_second_fork(argv, **kwargs):
             calls.append(argv[1])
             if len(calls) == 3:
-                return bench.subprocess.CompletedProcess(argv, 2, b"", b"failed")
+                stderr = b"error: missing fork checkpoint at turn 2\nAuthorization: Bearer synthetic-secret"
+                return bench.subprocess.CompletedProcess(argv, 2, b"", stderr)
             return original(argv, **kwargs)
 
-        with mock.patch.object(bench.subprocess, "run", fail_second_fork), self.assertRaisesRegex(ValueError, "fork failed"):
+        with mock.patch.object(bench.subprocess, "run", fail_second_fork), self.assertRaisesRegex(ValueError, "fork failed") as error:
             bench.run_offline(folder, trials=6, jobs=1, tasks=["refund_eligibility"])
         commands = [json.loads(line) for line in (folder / "commands.jsonl").read_text().splitlines()]
         rows = [json.loads(line) for line in (folder / "records.jsonl").read_text().splitlines()]
         self.assertEqual(len(commands), len(calls))
         self.assertEqual(commands[2]["exit"], 2)
+        self.assertIn("missing fork checkpoint", commands[2].get("stderr_reason", ""))
+        self.assertIn(commands[2]["stderr_reason"], str(error.exception))
+        self.assertNotIn("synthetic-secret", str(error.exception))
+        self.assertFalse(any(b"synthetic-secret" in path.read_bytes() for path in folder.rglob("*") if path.is_file()))
         self.assertEqual(len(rows), 30 + len(calls) - 2)
         self.assertFalse((folder / "summary.json").exists())
+        self.assertFalse((folder / "refund_eligibility/packs").exists())
+        self.assertFalse((folder / "refund_eligibility/episodes.jsonl").exists())
 
     def test_measured_batches_and_reuse_weighted_prefix(self):
         commands = [json.loads(l) for l in (self.folder / "all/commands.jsonl").read_text().splitlines()]
@@ -600,10 +613,15 @@ class StubEngine(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         self.rfile.read(int(self.headers["Content-Length"]))
         type(self).chats += 1
-        self.reply({"id": "stub", "object": "chat.completion", "model": "stub-model",
-                    "choices": [{"index": 0, "message": {"role": "assistant", "content": "Noted."}, "finish_reason": "stop"}],
-                    "usage": {"prompt_tokens": self.PROMPT, "completion_tokens": self.COMPLETION,
-                              "total_tokens": self.PROMPT + self.COMPLETION}})
+        body = {"id": "stub", "object": "chat.completion", "model": "stub-model",
+                "choices": [{"index": 0, "message": {"role": "assistant", "content": "Noted."}, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": self.PROMPT, "completion_tokens": self.COMPLETION,
+                          "total_tokens": self.PROMPT + self.COMPLETION}}
+        if self.server.omit == "usage":
+            del body["usage"]
+        elif self.server.omit and self.chats == 2:
+            del body["usage"][self.server.omit]
+        self.reply(body)
 
     def log_message(self, *_):
         pass
@@ -613,9 +631,10 @@ class StubEngine(http.server.BaseHTTPRequestHandler):
 class LiveWiringTest(unittest.TestCase):
     """Drives the opt-in live path against a loopback stub. It checks the wiring and the accounting, not a model."""
 
-    def run_stub(self, keep_raw):
+    def run_stub(self, keep_raw, omit=None):
         StubEngine.chats = 0
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), StubEngine)
+        server.omit = omit
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
@@ -625,6 +644,11 @@ class LiveWiringTest(unittest.TestCase):
                                   model="stub-model", alt_model=None, use_omlx_key=False, keep_raw=keep_raw)
         with mock.patch.dict(live_rsim.PORTS, {"ollama": server.server_address[1]}):
             return folder, bench.run_live(args, folder)
+
+    def test_live_rejects_missing_usage_even_on_one_reply_in_a_multi_turn_episode(self):
+        for field in ("usage", "prompt_tokens", "completion_tokens"):
+            with self.subTest(omit=field), self.assertRaisesRegex(ValueError, "usage"):
+                self.run_stub(keep_raw=False, omit=field)
 
     def test_live_keep_raw_retains_packs_and_episodes(self):
         folder, summary = self.run_stub(keep_raw=True)
@@ -648,6 +672,10 @@ class LiveWiringTest(unittest.TestCase):
         self.assertEqual(sum(r["input_tokens"] for r in records), StubEngine.PROMPT * StubEngine.chats)
         self.assertEqual(sum(r["output_tokens"] for r in records), StubEngine.COMPLETION * StubEngine.chats)
         self.assertGreater(StubEngine.chats, 0)
+        self.assertTrue(all(r["cache_read_tokens"] is None and r["cache_write_tokens"] is None for r in records))
+        for arm in [summary["totals"]["base_acquisition"], summary["totals"]["full"], *summary["totals"]["replay"]]:
+            self.assertIsNone(arm["tokens"]["cache_read"])
+            self.assertIsNone(arm["tokens"]["cache_write"])
         self.assertIsNone(summary["totals"]["full"]["total_usd"])
         self.assertIsNone(summary["totals"]["replay"][2]["marginal_ratio"])
         self.assertIn("cost_usd", {u["measure"] for u in summary["unavailable"]})

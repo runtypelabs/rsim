@@ -25,7 +25,11 @@ Run `scripts/replay_benchmark.py offline --json` separately for the
 [replay fidelity benchmark](../../../../../examples/replay-benchmark/VERIFY.md).
 The controller checks that zero-prefix cost matches full execution and each
 alternative charges baseline acquisition once. Require `controls_ok: true`,
-including both planted controls when running the full grid.
+including both planted controls when running the full grid. On a fork process
+failure, check `commands.jsonl` for `stderr_reason`, not raw stderr. The
+loopback tests for the separate live path require positive prompt and
+completion counts on every reply; missing usage aborts the benchmark and
+cache counts are unavailable (`null`) even on success.
 
 Separately, run `RSIM_OFFLINE=1 RSIM_PRICING_SOURCE=none scripts/control_rsim.py lessons --json`
 for the [worked examples](../../../../../docs/evaluation-design.md). Expect
@@ -35,6 +39,16 @@ B unchanged. Both `refund` replies pass before `regrade.stdout` identifies
 only `substring` as a new critical failure. Compare the [release table](../../../../../docs/statistical-methods.md)
 with each generated spec, `run.json.log` and `report.json`. The 20 missing
 pairs are ungraded on both arms. These mocks do not establish model quality.
+
+The statistical decisions have their own offline suite, described in
+[docs/statistical-validation.md](../../../../../docs/statistical-validation.md).
+`all` checks that `rsim calibrate --help` offers `--suite` and `--out`. Run
+`cargo nextest run -p rsim-core -E 'test(/calibration::/)'` for the exact and
+fast tiers and `cargo nextest run -p rsim -E 'test(/statistical_validation::/)'`
+for the CLI. Expect `rsim calibrate --suite fast --out <dir>` to exit 0, write
+`validation.json` and `validation.md`, report every negative control as
+caught and reproduce the same numbers for the same `--seed`. A failed check is
+a finding; never widen a bound to pass it.
 
 The hosted runner has a separate loopback-only contract test:
 `cargo test --locked -p rsim-runner hosted_turn_tests`. The [library fixture](../../../../../crates/rsim-runner/src/serve/hosted_turns.json)

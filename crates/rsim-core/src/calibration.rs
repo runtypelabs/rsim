@@ -4,6 +4,24 @@
 //! missingness, and adaptive two-stage pilots under known distributions to verify that
 //! empirical false-approval and false-rejection rates respect the configured family-wise error rate.
 
+mod benchmark;
+mod exact;
+pub(crate) mod population;
+pub(crate) mod procedure;
+#[cfg(test)]
+pub(crate) use benchmark::run_status;
+mod reference;
+mod report;
+#[cfg(test)]
+mod validation_tests;
+
+pub use benchmark::run_validation_suite;
+pub use population::{Guarantee, Truth};
+pub use report::{
+    CellResult, Check, ControlResult, Coverage, CoverageSide, ExactPoint, ExactResult, PathCoverage, Policy, Rate, RegimeSummary, Summary,
+    Sup, Tier, VALIDATION_SCHEMA, ValidationConfig, ValidationReport, render_markdown,
+};
+
 use crate::evidence::{Contract, Evidence, Outcome, Schedule, Slot, assess, assess_scheduled, trials_to_settle};
 use crate::stats::Observation;
 use rand::rngs::StdRng;
@@ -101,6 +119,10 @@ fn sample_paired_arm(
     (base, cand, cluster_map)
 }
 
+fn monte_carlo_allowance(alpha: f64, replications: usize) -> f64 {
+    alpha + 3.0 * crate::stats::variance_of_mean(alpha * (1.0 - alpha), replications.max(1)).sqrt()
+}
+
 fn lookup_cluster(map: &[(String, String)], scenario_id: &str) -> String {
     map.iter().find(|(s, _)| s == scenario_id).map_or_else(|| scenario_id.to_string(), |(_, c)| c.clone())
 }
@@ -112,9 +134,7 @@ pub fn run_calibration_suite(config: &CalibrationConfig) -> CalibrationReport {
     let reps = config.replications.max(1);
     let mut rng = StdRng::seed_from_u64(config.seed);
     let contract = Contract { margin: Some(config.margin), alpha: config.alpha };
-    // Finite-sample Monte Carlo tolerance: alpha + 3 * SE(alpha, reps), floored at +0.025 for small rep counts.
-    let mc_se = crate::stats::variance_of_mean(config.alpha * (1.0 - config.alpha), reps).sqrt();
-    let max_err = (config.alpha + 3.0 * mc_se).max(config.alpha + 0.025);
+    let max_err = monte_carlo_allowance(config.alpha, reps);
 
     let mut regimes = Vec::new();
     // Runs one regime. A wrong approval is the error under test unless `identical`, where a wrong rejection is.

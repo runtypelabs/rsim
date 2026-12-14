@@ -1,0 +1,64 @@
+name: Version Packages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: version-packages
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  version-packages:
+    if: github.repository == 'runtypelabs/rsim' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Generate version and changelog from pending changesets
+        id: prepare
+        run: |
+          version="$(python3 scripts/ci/rsim_version_packages.py --apply)"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [[ -z "$version" ]]; then
+            echo 'No pending changesets'
+          fi
+      - name: Select the PR identity
+        if: steps.prepare.outputs.version != ''
+        id: identity
+        env:
+          APP_ID: ${{ secrets.RELEASE_APP_ID }}
+          APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+        run: |
+          if [[ -n "$APP_ID" && -n "$APP_PRIVATE_KEY" ]]; then
+            echo 'use_app=true' >> "$GITHUB_OUTPUT"
+          elif [[ -z "$APP_ID" && -z "$APP_PRIVATE_KEY" ]]; then
+            echo 'use_app=false' >> "$GITHUB_OUTPUT"
+            echo '::notice::Using GITHUB_TOKEN; approve the generated pull request workflows on GitHub before merging.'
+          else
+            echo '::error::Configure both RELEASE_APP_ID and RELEASE_APP_PRIVATE_KEY, or neither.'
+            exit 1
+          fi
+      - name: Mint a release App token
+        id: app
+        if: steps.identity.outputs.use_app == 'true'
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ secrets.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+      - name: Open or update the generated Version Packages PR
+        if: steps.prepare.outputs.version != ''
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token || github.token }}
+          VERSION: ${{ steps.prepare.outputs.version }}
+        run: bash scripts/ci/rsim_sync_version_pr.sh

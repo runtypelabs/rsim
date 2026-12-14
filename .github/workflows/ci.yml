@@ -134,6 +134,7 @@ jobs:
       - run: python3 -B -m unittest discover -s adapters
       - run: node --test adapters/rsim.test.mjs
       - run: python3 -B -m unittest discover -s scripts -p control_rsim_test.py
+      - run: python3 -B -m unittest discover -s scripts/ci -p '*_test.py'
       - run: scripts/control_rsim.py build --json
       - run: scripts/control_rsim.py doctor --json
       - run: scripts/control_rsim.py all --json
