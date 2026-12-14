@@ -26,7 +26,7 @@ concurrency:
 
 env:
   EXAMPLE_DIR: examples/15-ci-gate
-  RSIM_VERSION: "0.7.0"
+  RSIM_VERSION: "0.9.1"
 
 jobs:
   gate:
