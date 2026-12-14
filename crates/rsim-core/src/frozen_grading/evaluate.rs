@@ -25,13 +25,12 @@ impl BudgetLimit {
 }
 
 impl<'a> FrozenBudget<'a> {
-    async fn hold(self, amount: u64, gate: RunBudgetSignal) -> std::result::Result<impl FnOnce(u64) + 'a, Denied> {
-        let (run, episode) =
-            gate.acquire_pair((self.run, self.run_cap), (self.episode, self.episode_cap), CallBudget::Fixed(amount)).await?;
-        Ok(move |spent| {
+    async fn hold(self, policy: CallBudget, gate: RunBudgetSignal) -> std::result::Result<(u64, impl FnOnce(u64) + 'a), Denied> {
+        let (run, episode) = gate.acquire_pair((self.run, self.run_cap), (self.episode, self.episode_cap), policy).await?;
+        Ok((run.amount(), move |spent| {
             episode.settle(spent);
             run.settle(spent);
-        })
+        }))
     }
 }
 
@@ -39,6 +38,7 @@ struct Evaluation<'a, T> {
     input: &'a FrozenInput<'a>,
     transport: &'a T,
     budget: FrozenBudget<'a>,
+    reservation: fn(u64) -> CallBudget,
     cancel: &'a CancellationToken,
     checks: Vec<CheckFact>,
     stopped: Option<BudgetLimit>,
@@ -133,6 +133,17 @@ impl<T: Transport> Evaluation<'_, T> {
         let mut lookup = false;
         for attempt in first..=first + 1 {
             let model = if attempt % 2 == 1 || lookup { &route.primary } else { &route.retry };
+            let hold = tokio::select! {
+                biased;
+                () = self.cancel.cancelled() => bail!("grading cancelled"),
+                result = self.budget.hold((self.reservation)(limit), self.transport.budget_gate()) => result,
+            };
+            let (grant, settle) = match hold {
+                Err(Denied::Cancelled) => bail!("grading cancelled"),
+                Err(Denied::Run) => return Ok(Finished(self.denied(receipt, BudgetLimit::Run))),
+                Err(Denied::Episode) => return Ok(Finished(self.denied(receipt, BudgetLimit::Episode))),
+                Ok(pair) => pair,
+            };
             let request = JudgeRequest {
                 request_id: Uuid::new_v4().simple().to_string(),
                 run_id: f.run_id,
@@ -153,20 +164,8 @@ impl<T: Transport> Evaluation<'_, T> {
                 tokens: f.tokens,
                 elapsed_ms: f.elapsed_ms,
                 cost_usd: f.cost_usd,
-                max_cost_usd: crate::budget::usd_from_micros(limit),
+                max_cost_usd: crate::budget::usd_from_micros(grant),
                 checks: &self.checks,
-            };
-            ensure!(!self.cancel.is_cancelled(), "grading cancelled");
-            let hold = tokio::select! {
-                biased;
-                () = self.cancel.cancelled() => bail!("grading cancelled"),
-                result = self.budget.hold(limit,self.transport.budget_gate()) => result,
-            };
-            let settle = match hold {
-                Err(Denied::Cancelled) => bail!("grading cancelled"),
-                Err(Denied::Run) => return Ok(Finished(self.denied(receipt, BudgetLimit::Run))),
-                Err(Denied::Episode) => return Ok(Finished(self.denied(receipt, BudgetLimit::Episode))),
-                Ok(settle) => settle,
             };
             // No trustworthy response means an uncertain call: keep the hold and do not replay.
             let response = tokio::select! {
@@ -417,6 +416,28 @@ impl FrozenGrading {
         cancel: &CancellationToken,
         retained: &[FrozenReceipt],
     ) -> Result<(GradeResult, JudgeUsageSummary)> {
+        self.evaluate_with(input, transport, budget, cancel, retained, CallBudget::Fixed).await
+    }
+
+    pub(crate) async fn grade_funded_episode(
+        &self,
+        input: &FrozenInput<'_>,
+        llm: &LlmBackend,
+        budget: FrozenBudget<'_>,
+        cancel: &CancellationToken,
+    ) -> Result<(GradeResult, JudgeUsageSummary)> {
+        self.evaluate_with(input, llm, budget, cancel, &[], CallBudget::UpTo).await
+    }
+
+    pub(super) async fn evaluate_with<T: Transport>(
+        &self,
+        input: &FrozenInput<'_>,
+        transport: &T,
+        budget: FrozenBudget<'_>,
+        cancel: &CancellationToken,
+        retained: &[FrozenReceipt],
+        reservation: fn(u64) -> CallBudget,
+    ) -> Result<(GradeResult, JudgeUsageSummary)> {
         ensure!(!cancel.is_cancelled(), "grading cancelled");
         let start = Instant::now();
         let missing_recording = input.incomplete_recording();
@@ -447,7 +468,7 @@ impl FrozenGrading {
                 JudgeUsageSummary::default(),
             ));
         }
-        let mut evaluation = Evaluation { input, transport, budget, cancel, checks: Vec::new(), stopped: None };
+        let mut evaluation = Evaluation { input, transport, budget, reservation, cancel, checks: Vec::new(), stopped: None };
         let (binding, mut rows) = self.retained_rows(input, retained)?;
         // A mocked write means no external side effect was attempted. Remove
         // only those checks, keeping all other grader identities unchanged.
