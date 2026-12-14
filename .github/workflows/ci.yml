@@ -112,7 +112,7 @@ jobs:
           shared-key: dev
           save-if: false
       # A dev build exercises the launcher as well as a release build does and
-      # skips several minutes of thin LTO. release.yml builds the real artifacts.
+      # skips several minutes of optimization. release.yml builds the real artifacts.
       - run: cargo build --locked
       - run: RSIM_TEST_BINARY=target/debug/rsim node --test scripts/rsim-npm-package.test.mjs
 

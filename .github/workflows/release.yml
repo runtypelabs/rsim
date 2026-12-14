@@ -62,7 +62,6 @@ jobs:
 
   build:
     name: Build ${{ matrix.target }}
-    needs: version
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     strategy:
@@ -125,11 +124,10 @@ jobs:
           cp "target/$TARGET/release/${{ matrix.file }}" "dist/${{ matrix.file }}"
       - name: Check the reported version
         if: matrix.runnable
-        env:
-          VERSION: ${{ needs.version.outputs.version }}
         run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
           reported="$(dist/${{ matrix.file }} --version | tr -d '\r')"
-          test "$reported" = "rsim $VERSION" || { echo "::error::got '$reported'"; exit 1; }
+          test "$reported" = "rsim $version" || { echo "::error::got '$reported'"; exit 1; }
       - uses: actions/upload-artifact@v4
         with:
           name: rsim-${{ matrix.target }}
@@ -139,7 +137,6 @@ jobs:
 
   build-runner:
     name: Build rsim-runner (x86_64-unknown-linux-musl)
-    needs: version
     runs-on: ubuntu-latest
     timeout-minutes: 30
     defaults:
@@ -165,15 +162,35 @@ jobs:
           mkdir -p dist
           cp target/x86_64-unknown-linux-musl/release/rsim-runner dist/rsim-runner
       - name: Check reported rsim-runner version
-        env:
-          VERSION: ${{ needs.version.outputs.version }}
         run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
           reported="$(dist/rsim-runner --version | tr -d '\r')"
-          test "$reported" = "rsim-runner $VERSION" || { echo "::error::got '$reported'"; exit 1; }
+          test "$reported" = "rsim-runner $version" || { echo "::error::got '$reported'"; exit 1; }
       - uses: actions/upload-artifact@v4
         with:
           name: runner-x86_64-unknown-linux-musl
           path: dist/rsim-runner
+          if-no-files-found: error
+
+  licenses:
+    name: Collect licenses
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: '1.100.1'
+      - name: Collect licenses for the release binaries
+        run: |
+          cargo fetch --locked
+          python3 scripts/ci/rsim-notices.py > LICENSE.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: binary-licenses
+          path: LICENSE.txt
           if-no-files-found: error
 
   release:
@@ -225,7 +242,7 @@ jobs:
 
   pack:
     name: Pack GitHub Packages and public npm tarballs
-    needs: [version, build]
+    needs: [version, build, licenses]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -239,24 +256,18 @@ jobs:
         with:
           pattern: rsim-*
           path: binaries
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: '1.100.1'
-      - name: Collect licenses for the release binaries
-        run: |
-          cargo fetch --locked
-          python3 scripts/ci/rsim-notices.py > binaries/LICENSE.txt
-      - uses: actions/upload-artifact@v4
+      - uses: actions/download-artifact@v4
         with:
           name: binary-licenses
-          path: binaries/LICENSE.txt
-          if-no-files-found: error
+          path: binaries
       - name: Pack five platform packages and launcher per registry
         env:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
-          bash scripts/ci/rsim-npm-pack.sh "$VERSION" binaries packed/github --public
+          bash scripts/ci/rsim-npm-pack.sh "$VERSION" binaries packed/github --public &
+          github=$!
           bash scripts/ci/rsim-npm-pack.sh "$VERSION" binaries packed/npmjs --npmjs
+          wait "$github"
       - name: Install and run the packed Linux CLI offline
         env:
           VERSION: ${{ needs.version.outputs.version }}
