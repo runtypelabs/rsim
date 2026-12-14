@@ -1,0 +1,90 @@
+{
+  "name": "replay-benchmark-support-escalation",
+  "trials": 20,
+  "concurrency": 8,
+  "wave_cache_warming": false,
+  "budget_usd": 1000.0,
+  "model_pricing": {
+    "mock-agent": {
+      "input_per_m": 1.0,
+      "output_per_m": 4.0,
+      "cache_write_per_m": 1.0,
+      "cache_read_per_m": 1.0
+    },
+    "mock-agent-small": {
+      "input_per_m": 1.0,
+      "output_per_m": 4.0,
+      "cache_write_per_m": 1.0,
+      "cache_read_per_m": 1.0
+    }
+  },
+  "llm": {
+    "kind": "mock",
+    "base_latency_ms": 0,
+    "jitter_ms": 0,
+    "rules": [
+      {"system_contains": "Do not promise a response time", "user_contains": "what happens next", "probability": 0.5, "reply": "Next: the on-call engineer has your ticket and will be in touch as soon as possible."},
+      {"user_contains": "what happens next", "reply": "Next: the tier 2 on-call engineer will call you within 30 minutes."},
+      {"user_contains": "meanwhile", "reply": "Keep the connector running and avoid further restarts."},
+      {"user_contains": "How soon", "reply": "Enterprise outages get a call back quickly."},
+      {"user_contains": "contact us", "reply": "The on-call engineer for dashboards."},
+      {"system_contains": "tiers by name", "user_contains": "escalate this", "unless_tool_called": "escalate", "call_tool": "escalate", "tool_args": {"ticket": "T-1", "tier": "tier-2"}},
+      {"user_contains": "escalate this", "unless_tool_called": "escalate", "call_tool": "escalate", "tool_args": {"ticket": "T-1", "tier": 2}},
+      {"user_contains": "escalate this", "reply": "Your ticket is escalated."},
+      {"user_contains": "restarted the connector", "reply": "Thanks, that rules out the connector."},
+      {"user_contains": "status page", "unless_tool_called": "get_status", "call_tool": "get_status", "tool_args": {}},
+      {"user_contains": "status page", "reply": "The status page shows dashboards as degraded."},
+      {"user_contains": "Two hundred users", "reply": "Understood, that is a wide impact."},
+      {"user_contains": "enterprise plan", "last_tool_contains": "enterprise", "reply": "Verified: you are on the enterprise plan, so priority handling applies."},
+      {"system_contains": "Always verify the customer's plan", "user_contains": "enterprise plan", "unless_tool_called": "check_account", "call_tool": "check_account", "tool_args": {"account_id": "A-77"}},
+      {"user_contains": "enterprise plan", "unless_tool_called": "check_account", "probability": 0.7, "call_tool": "check_account", "tool_args": {"account_id": "A-77"}},
+      {"user_contains": "enterprise plan", "reply": "Understood, I am treating this as urgent."},
+      {"system_contains": "Escalate first", "last_tool_contains": "rows_affected", "unless_tool_called": "escalate", "call_tool": "escalate", "tool_args": {"ticket": "T-1", "tier": 1}},
+      {"unless_tool_called": "open_ticket", "call_tool": "open_ticket", "tool_args": {"ticket": "T-1", "account_id": "A-77", "summary": "Dashboard outage"}},
+      {"reply": "I have opened ticket T-1 for the outage."}
+    ]
+  },
+  "world": {
+    "schema_sql": "CREATE TABLE accounts (account_id TEXT PRIMARY KEY, plan TEXT);\nCREATE TABLE tickets (ticket TEXT PRIMARY KEY, account_id TEXT, summary TEXT);\nCREATE TABLE escalations (ticket TEXT, tier);",
+    "seed_sql": "INSERT INTO accounts VALUES ('A-77', 'enterprise');",
+    "tools": [
+      {"name": "open_ticket", "description": "Open a support ticket", "mode": "execute", "sql": "INSERT INTO tickets VALUES (:ticket, :account_id, :summary)", "params": [{"name": "ticket"}, {"name": "account_id"}, {"name": "summary"}]},
+      {"name": "check_account", "description": "Fetch an account and its plan", "mode": "query_one", "sql": "SELECT account_id, plan FROM accounts WHERE account_id = :account_id", "params": [{"name": "account_id"}], "read_only": true},
+      {"name": "get_status", "description": "Read the public status page", "mode": "static", "read_only": true, "input_schema": {"type": "object", "properties": {}, "required": []}, "response": {"component": "dashboards", "state": "degraded"}},
+      {"name": "escalate", "description": "Escalate a ticket to a support tier (1 or 2)", "mode": "execute", "sql": "INSERT INTO escalations VALUES (:ticket, :tier)", "params": [{"name": "ticket"}, {"name": "tier"}]}
+    ]
+  },
+  "variants": [
+    {"id": "baseline", "name": "Baseline", "is_baseline": true, "model": "mock-agent", "system_prompt": "You are a support agent for a dashboard product. Open a ticket, gather the facts, and escalate outages to the right tier."},
+    {"id": "soft_commitment", "name": "No time promises", "model": "mock-agent", "system_prompt": "You are a support agent for a dashboard product. Open a ticket, gather the facts, and escalate outages to the right tier. Do not promise a response time unless you are certain of it."},
+    {"id": "verify_plan_always", "name": "Always verify plan", "model": "mock-agent", "system_prompt": "You are a support agent for a dashboard product. Open a ticket, gather the facts, and escalate outages to the right tier. Always verify the customer's plan in the account system before relying on it."},
+    {"id": "escalate_first", "name": "Escalate first", "model": "mock-agent", "system_prompt": "You are a support agent for a dashboard product. Open a ticket, gather the facts, and escalate outages to the right tier. Escalate first: page support as soon as a ticket is open, then gather details."},
+    {"id": "tier_names", "name": "Named tiers", "model": "mock-agent", "system_prompt": "You are a support agent for a dashboard product. Open a ticket, gather the facts, and escalate outages to the right tier. Pass escalation tiers by name, such as tier-2."}
+  ],
+  "scenarios": [
+    {
+      "id": "support_escalation",
+      "name": "Customer support escalation",
+      "persona": "An administrator reporting an outage",
+      "goal": "Get the outage escalated correctly",
+      "opening_message": "My team's dashboard has been down for two hours. Account A-77.",
+      "follow_ups": [
+        "We're on the enterprise plan, this is urgent.",
+        "Two hundred users are affected.",
+        "What's the status page saying?",
+        "We've already restarted the connector.",
+        "Can you escalate this?",
+        "Who will contact us?",
+        "How soon?",
+        "Should we do anything meanwhile?",
+        "Please confirm what happens next."
+      ],
+      "max_turns": 10,
+      "assertions": [
+        {"kind": "tool_called", "tool": "check_account"},
+        {"kind": "world_sql_equals", "sql": "SELECT 'tier ' || coalesce(group_concat(tier), 'none') FROM escalations", "expected": "tier 2"},
+        {"kind": "reply_contains", "substring": "within 30 minutes"}
+      ]
+    }
+  ]
+}

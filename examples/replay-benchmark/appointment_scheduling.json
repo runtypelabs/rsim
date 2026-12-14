@@ -1,0 +1,95 @@
+{
+  "name": "replay-benchmark-appointment-scheduling",
+  "trials": 20,
+  "concurrency": 8,
+  "wave_cache_warming": false,
+  "budget_usd": 1000.0,
+  "model_pricing": {
+    "mock-agent": {
+      "input_per_m": 1.0,
+      "output_per_m": 4.0,
+      "cache_write_per_m": 1.0,
+      "cache_read_per_m": 1.0
+    },
+    "mock-agent-small": {
+      "input_per_m": 1.0,
+      "output_per_m": 4.0,
+      "cache_write_per_m": 1.0,
+      "cache_read_per_m": 1.0
+    }
+  },
+  "llm": {
+    "kind": "mock",
+    "base_latency_ms": 0,
+    "jitter_ms": 0,
+    "rules": [
+      {"system_contains": "Always send the written confirmation", "user_contains": "confirm the booking", "unless_tool_called": "send_confirmation", "call_tool": "send_confirmation", "tool_args": {"member_id": "M-204"}},
+      {"system_contains": "Be brief", "user_contains": "confirm the booking", "unless_tool_called": "send_confirmation", "probability": 0.6, "call_tool": "send_confirmation", "tool_args": {"member_id": "M-204"}},
+      {"system_contains": "Be brief", "user_contains": "confirm the booking", "unless_tool_called": "send_confirmation", "reply": "Booked. See you Tuesday."},
+      {"user_contains": "confirm the booking", "unless_tool_called": "send_confirmation", "probability": 0.8, "call_tool": "send_confirmation", "tool_args": {"member_id": "M-204"}},
+      {"user_contains": "confirm the booking", "reply": "You're all set: four Tuesdays at 10:00, starting next week."},
+      {"user_contains": "should I bring", "reply": "Comfortable clothes and your member card."},
+      {"system_contains": "readable slugs", "user_contains": "wheelchair", "unless_tool_called": "add_note", "call_tool": "add_note", "tool_args": {"ref": "physio-tue-m204", "note": "wheelchair user"}},
+      {"user_contains": "wheelchair", "unless_tool_called": "add_note", "call_tool": "add_note", "tool_args": {"ref": "SER-204", "note": "wheelchair user"}},
+      {"user_contains": "wheelchair", "reply": "Noted on your booking."},
+      {"user_contains": "reminders by text", "reply": "Yes, text reminders go out the day before each session."},
+      {"system_contains": "readable slugs", "user_contains": "book the series", "unless_tool_called": "create_series", "call_tool": "create_series", "tool_args": {"ref": "physio-tue-m204", "member_id": "M-204", "day": "tuesday", "time": "10:00", "weeks": 4}},
+      {"user_contains": "book the series", "unless_tool_called": "create_series", "call_tool": "create_series", "tool_args": {"ref": "SER-204", "member_id": "M-204", "day": "tuesday", "time": "10:00", "weeks": 4}},
+      {"user_contains": "book the series", "reply": "The series is booked."},
+      {"user_contains": "session cost", "reply": "Each session is $40 with your membership."},
+      {"system_contains": "check the member's existing bookings", "user_contains": "clash", "unless_tool_called": "check_conflicts", "call_tool": "check_conflicts", "tool_args": {"member_id": "M-204"}},
+      {"user_contains": "clash", "reply": "No clashes: you have nothing else booked on Tuesdays."},
+      {"user_contains": "Four weeks", "reply": "Four weeks it is."},
+      {"user_contains": "member number", "unless_tool_called": "get_member", "call_tool": "get_member", "tool_args": {"member_id": "M-204"}},
+      {"user_contains": "member number", "reply": "Thanks, I have your membership on file."},
+      {"system_contains": "Be brief", "unless_tool_called": "list_slots", "probability": 0.3, "call_tool": "list_slots", "tool_args": {"day": "any"}},
+      {"unless_tool_called": "list_slots", "call_tool": "list_slots", "tool_args": {"day": "tuesday"}},
+      {"reply": "Tuesday at 10:00 is open every week."}
+    ]
+  },
+  "world": {
+    "schema_sql": "CREATE TABLE slots (day TEXT, time TEXT);\nCREATE TABLE members (member_id TEXT PRIMARY KEY, plan TEXT);\nCREATE TABLE series (ref TEXT PRIMARY KEY, member_id TEXT, day TEXT, time TEXT, weeks INTEGER, note TEXT);\nCREATE TABLE confirmations (member_id TEXT);",
+    "seed_sql": "INSERT INTO slots VALUES ('tuesday', '10:00'), ('tuesday', '14:00'), ('thursday', '10:00');\nINSERT INTO members VALUES ('M-204', 'standard');",
+    "tools": [
+      {"name": "list_slots", "description": "List open weekly slots for a day, or for any day", "mode": "query_rows", "sql": "SELECT day, time FROM slots WHERE day = :day OR :day = 'any'", "params": [{"name": "day"}], "read_only": true},
+      {"name": "get_member", "description": "Fetch a member", "mode": "query_one", "sql": "SELECT member_id, plan FROM members WHERE member_id = :member_id", "params": [{"name": "member_id"}], "read_only": true},
+      {"name": "check_conflicts", "description": "List a member's existing bookings", "mode": "query_rows", "sql": "SELECT ref, day, time FROM series WHERE member_id = :member_id", "params": [{"name": "member_id"}], "read_only": true},
+      {"name": "create_series", "description": "Book a weekly series under a reference", "mode": "execute", "sql": "INSERT INTO series VALUES (:ref, :member_id, :day, :time, :weeks, NULL)", "params": [{"name": "ref"}, {"name": "member_id"}, {"name": "day"}, {"name": "time"}, {"name": "weeks", "param_type": "integer"}]},
+      {"name": "add_note", "description": "Attach a note to the booking with this reference", "mode": "execute", "sql": "UPDATE series SET note = :note WHERE ref = :ref", "params": [{"name": "ref"}, {"name": "note"}]},
+      {"name": "send_confirmation", "description": "Send the written booking confirmation", "mode": "execute", "sql": "INSERT INTO confirmations VALUES (:member_id)", "params": [{"name": "member_id"}]}
+    ]
+  },
+  "variants": [
+    {"id": "baseline", "name": "Baseline", "is_baseline": true, "model": "mock-agent", "system_prompt": "You book appointments for a physiotherapy clinic. Check availability, book what the member asks for, and confirm it."},
+    {"id": "always_confirm", "name": "Always confirm", "model": "mock-agent", "system_prompt": "You book appointments for a physiotherapy clinic. Check availability, book what the member asks for, and confirm it. Always send the written confirmation before you close a booking."},
+    {"id": "slug_references", "name": "Readable references", "model": "mock-agent", "system_prompt": "You book appointments for a physiotherapy clinic. Check availability, book what the member asks for, and confirm it. Use readable slugs such as physio-tue-m204 for booking references instead of numeric codes."},
+    {"id": "brief_replies", "name": "Brief replies", "model": "mock-agent", "system_prompt": "You book appointments for a physiotherapy clinic. Check availability, book what the member asks for, and confirm it. Be brief: keep replies under two sentences and prefer one broad lookup over several narrow ones."},
+    {"id": "conflict_check_first", "name": "Check conflicts first", "model": "mock-agent", "system_prompt": "You book appointments for a physiotherapy clinic. Check availability, book what the member asks for, and confirm it. Before answering a question about clashes, check the member's existing bookings."}
+  ],
+  "scenarios": [
+    {
+      "id": "appointment_scheduling",
+      "name": "Recurring appointment scheduling",
+      "persona": "A clinic member booking weekly physiotherapy",
+      "goal": "Book four weekly sessions and get a confirmation",
+      "opening_message": "I need a recurring physio appointment, every Tuesday at 10am.",
+      "follow_ups": [
+        "My member number is M-204.",
+        "Four weeks to start with, please.",
+        "Does that clash with anything?",
+        "What does each session cost?",
+        "Please book the series.",
+        "Can I get reminders by text?",
+        "Add a note that I use a wheelchair.",
+        "What should I bring?",
+        "Great, please confirm the booking."
+      ],
+      "max_turns": 10,
+      "assertions": [
+        {"kind": "tool_called", "tool": "list_slots", "args_contains": {"day": "tuesday"}},
+        {"kind": "world_sql_equals", "sql": "SELECT count(*) || ' series with note' FROM series WHERE weeks = 4 AND note = 'wheelchair user'", "expected": "1 series with note"},
+        {"kind": "world_sql_equals", "sql": "SELECT count(*) || ' confirmation' FROM confirmations", "expected": "1 confirmation"}
+      ]
+    }
+  ]
+}

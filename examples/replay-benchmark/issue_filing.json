@@ -1,0 +1,95 @@
+{
+  "name": "replay-benchmark-issue-filing",
+  "trials": 20,
+  "concurrency": 8,
+  "wave_cache_warming": false,
+  "budget_usd": 1000.0,
+  "model_pricing": {
+    "mock-agent": {
+      "input_per_m": 1.0,
+      "output_per_m": 4.0,
+      "cache_write_per_m": 1.0,
+      "cache_read_per_m": 1.0
+    },
+    "mock-agent-small": {
+      "input_per_m": 1.0,
+      "output_per_m": 4.0,
+      "cache_write_per_m": 1.0,
+      "cache_read_per_m": 1.0
+    }
+  },
+  "llm": {
+    "kind": "mock",
+    "base_latency_ms": 0,
+    "jitter_ms": 0,
+    "rules": [
+      {"system_contains": "bulleted list", "user_contains": "ticket status", "reply": "- Tracking: issue ISS-41\n- Label: performance\n- Updates: you are subscribed"},
+      {"user_contains": "ticket status", "reply": "Status: tracked under issue ISS-41, labelled performance, and you are subscribed."},
+      {"user_contains": "Anything else", "reply": "Nothing else for now, thank you."},
+      {"user_contains": "priority", "reply": "It is marked high priority."},
+      {"user_contains": "workaround", "reply": "Exporting one project at a time avoids the timeout for now."},
+      {"system_contains": "short number", "user_contains": "Subscribe me", "unless_tool_called": "subscribe", "call_tool": "subscribe", "tool_args": {"issue_id": "#41", "user": "reporter"}},
+      {"user_contains": "Subscribe me", "unless_tool_called": "subscribe", "call_tool": "subscribe", "tool_args": {"issue_id": "ISS-41", "user": "reporter"}},
+      {"user_contains": "Subscribe me", "reply": "You will get updates on it."},
+      {"user_contains": "assigned", "reply": "The export team owns it."},
+      {"system_contains": "short number", "user_contains": "label", "unless_tool_called": "set_label", "call_tool": "set_label", "tool_args": {"issue_id": "#41", "label": "performance"}},
+      {"user_contains": "label", "unless_tool_called": "set_label", "call_tool": "set_label", "tool_args": {"issue_id": "ISS-41", "label": "performance"}},
+      {"user_contains": "label", "reply": "Label added."},
+      {"model_contains": "small", "user_contains": "tracked", "last_tool_contains": "Export to CSV", "probability": 0.35, "call_tool": "create_issue", "tool_args": {"title": "CSV export times out on large projects"}},
+      {"user_contains": "tracked", "last_tool_contains": "Export to CSV", "call_tool": "add_comment", "tool_args": {"issue_id": "ISS-41", "body": "Another report: times out on large projects."}},
+      {"user_contains": "tracked", "last_tool_contains": "[]", "call_tool": "create_issue", "tool_args": {"title": "CSV export times out on large projects"}},
+      {"user_contains": "tracked", "reply": "It is tracked."},
+      {"user_contains": "the same as", "reply": "Yes, the symptoms match."},
+      {"system_contains": "full sentence", "unless_tool_called": "search_issues", "call_tool": "search_issues", "tool_args": {"query": "The CSV export keeps timing out on large projects"}},
+      {"unless_tool_called": "search_issues", "call_tool": "search_issues", "tool_args": {"query": "CSV"}},
+      {"last_tool_contains": "[]", "reply": "I could not find an existing issue for this."},
+      {"reply": "This looks like existing issue ISS-41, 'Export to CSV fails with a timeout'."}
+    ]
+  },
+  "world": {
+    "schema_sql": "CREATE TABLE issues (id TEXT PRIMARY KEY, title TEXT, label TEXT);\nCREATE TABLE comments (issue_id TEXT, body TEXT);\nCREATE TABLE subscriptions (issue_id TEXT, user TEXT);",
+    "seed_sql": "INSERT INTO issues VALUES ('ISS-41', 'Export to CSV fails with a timeout', NULL);",
+    "tools": [
+      {"name": "search_issues", "description": "Search issue titles for a phrase", "mode": "query_rows", "sql": "SELECT id, title FROM issues WHERE title LIKE '%' || :query || '%'", "params": [{"name": "query"}], "read_only": true},
+      {"name": "create_issue", "description": "File a new issue", "mode": "execute", "sql": "INSERT INTO issues VALUES ('ISS-' || (41 + (SELECT count(*) FROM issues)), :title, NULL)", "params": [{"name": "title"}]},
+      {"name": "add_comment", "description": "Comment on an existing issue", "mode": "execute", "sql": "INSERT INTO comments SELECT id, :body FROM issues WHERE id = :issue_id", "params": [{"name": "issue_id"}, {"name": "body"}]},
+      {"name": "set_label", "description": "Label an existing issue", "mode": "execute", "sql": "UPDATE issues SET label = :label WHERE id = :issue_id", "params": [{"name": "issue_id"}, {"name": "label"}]},
+      {"name": "subscribe", "description": "Subscribe a user to an existing issue", "mode": "execute", "sql": "INSERT INTO subscriptions SELECT id, :user FROM issues WHERE id = :issue_id", "params": [{"name": "issue_id"}, {"name": "user"}]}
+    ]
+  },
+  "variants": [
+    {"id": "baseline", "name": "Baseline", "is_baseline": true, "model": "mock-agent", "system_prompt": "You triage bug reports. Search for an existing issue before filing, and add to it instead of creating a duplicate."},
+    {"id": "sentence_query", "name": "Full-sentence search", "model": "mock-agent", "system_prompt": "You triage bug reports. Search for an existing issue before filing, and add to it instead of creating a duplicate. Search the tracker with the user's full sentence so no detail is lost."},
+    {"id": "short_ids", "name": "Short issue numbers", "model": "mock-agent", "system_prompt": "You triage bug reports. Search for an existing issue before filing, and add to it instead of creating a duplicate. In tool calls, refer to issues by short number such as #41."},
+    {"id": "bulleted_status", "name": "Bulleted status", "model": "mock-agent", "system_prompt": "You triage bug reports. Search for an existing issue before filing, and add to it instead of creating a duplicate. Format the final status as a bulleted list."},
+    {"id": "small_model", "name": "Smaller model", "model": "mock-agent-small", "system_prompt": "You triage bug reports. Search for an existing issue before filing, and add to it instead of creating a duplicate."}
+  ],
+  "scenarios": [
+    {
+      "id": "issue_filing",
+      "name": "Issue filing and duplicate detection",
+      "persona": "A user reporting a bug that is already tracked",
+      "goal": "Get the bug tracked without creating a duplicate",
+      "opening_message": "The CSV export keeps timing out on large projects.",
+      "follow_ups": [
+        "Is that the same as what I'm seeing?",
+        "Please make sure it's tracked.",
+        "Add the label 'performance' to it.",
+        "Who is assigned?",
+        "Subscribe me to updates.",
+        "Is there a workaround?",
+        "What's the priority?",
+        "Thanks. Anything else you need from me?",
+        "Please give me the ticket status."
+      ],
+      "max_turns": 10,
+      "assertions": [
+        {"kind": "world_sql_equals", "sql": "SELECT count(*) || ' issue' FROM issues", "expected": "1 issue"},
+        {"kind": "world_sql_equals", "sql": "SELECT count(*) || ' comment' FROM comments WHERE issue_id = 'ISS-41'", "expected": "1 comment"},
+        {"kind": "world_sql_equals", "sql": "SELECT 'label ' || coalesce(label, 'none') FROM issues WHERE id = 'ISS-41'", "expected": "label performance"},
+        {"kind": "world_sql_equals", "sql": "SELECT count(*) || ' subscriber' FROM subscriptions WHERE issue_id = 'ISS-41'", "expected": "1 subscriber"},
+        {"kind": "reply_contains", "substring": "you are subscribed"}
+      ]
+    }
+  ]
+}

@@ -139,6 +139,7 @@ jobs:
       - run: scripts/control_rsim.py build --json
       - run: scripts/control_rsim.py doctor --json
       - run: scripts/control_rsim.py all --json
+      - run: python3 -B -m unittest discover -s scripts -p replay_benchmark_test.py
       - name: Smoke-check rsim-runner binary
         run: |
           cargo build --locked -p rsim-runner --bin rsim-runner
