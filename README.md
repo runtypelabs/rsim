@@ -1,5 +1,7 @@
 # rsim
 
+[![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/runtypelabs/rsim)
+
 `rsim` is a tool for testing changes to AI agents at the context window level. It connects directly to your agent harness as a MITM proxy interceptor to proxy, capture, or fake interactions with LLM providers, or replays historical traces (e.g. from production) in place of live traffic.
 
 It gives you a tight, expressive inner loop for iterating on prompts, tool definitions, skills, guardrails, memory blocks, and model choices on agents already in production, where small context changes can have unexpected effects. Interactions can come from production traces, existing tests, or simulated users, so you can replay turns while changing variables, measure the effects, and know whether a change is actually working. Its composable design fits directly into CI testing, prompt evaluation, and cost-efficient optimization and hillclimbing.
