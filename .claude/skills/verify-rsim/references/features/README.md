@@ -30,6 +30,16 @@ only `substring` as a new critical failure. Compare the [release table](../../..
 with each generated spec, `run.json.log` and `report.json`. The 20 missing
 pairs are ungraded on both arms. These mocks do not establish model quality.
 
+The statistical decisions have their own offline suite, described in
+[docs/statistical-validation.md](../../../../../docs/statistical-validation.md).
+`all` checks that `rsim calibrate --help` offers `--suite` and `--out`. Run
+`cargo nextest run -p rsim-core -E 'test(/calibration::/)'` for the exact and
+fast tiers and `cargo nextest run -p rsim -E 'test(/statistical_validation::/)'`
+for the CLI. Expect `rsim calibrate --suite fast --out <dir>` to exit 0, write
+`validation.json` and `validation.md`, report every negative control as
+caught and reproduce the same numbers for the same `--seed`. A failed check is
+a finding; never widen a bound to pass it.
+
 The hosted runner has a separate loopback-only contract test:
 `cargo test --locked -p rsim-runner hosted_turn_tests`. The [library fixture](../../../../../crates/rsim-runner/src/serve/hosted_turns.json)
 checks two turns, a recorded answer followed by a missing recording, three model

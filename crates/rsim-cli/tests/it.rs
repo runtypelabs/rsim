@@ -21,6 +21,7 @@ mod replay_cli;
 mod replay_reporting;
 mod scheduler_regressions;
 mod sigterm;
+mod statistical_validation;
 mod step_replay_drift;
 mod unix_primitives;
 mod validators_and_diagnose;
