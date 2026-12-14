@@ -323,6 +323,33 @@ def lessons(folder):
             "Wrong frozen grade counts")
     require([row["variant_id"] for row in receipt["rows"] if row["changed"] and row["critical_failed"]] == ["substring"],
             "Frozen check missed the refund")
+    prices = folder / "regrade-prices.toml"
+    prices.write_text('[model_pricing."custom-decider"]\ninput_per_m = 1.0\noutput_per_m = 2.0\ncache_write_per_m = 0.0\ncache_read_per_m = 0.0\n')
+    nested = folder / "nested-no-refund.json"
+    nested.write_text(json.dumps({
+        "assertions": [{
+            "kind": "all",
+            "name": "no_refund_policy",
+            "validators": [
+                {"kind": "tool_called", "tool": "check_policy"},
+                {"kind": "tool_not_called", "tool": "refund"},
+            ],
+        }],
+    }))
+    plan_dir = folder / "regrade-plan"
+    plan_dir.mkdir()
+    drive(["regrade", str(refund), "--checks", str(nested), "--pricing-source", "none", "--pricing-file", str(prices), "--plan"], plan_dir)
+    plan_text = (plan_dir / "regrade.stdout").read_text()
+    require("configured judge budget cap" in plan_text and "not a spend estimate" in plan_text
+            and "estimated judge budget" not in plan_text, "Wrong regrade --plan budget wording")
+    nested_dir = folder / "regrade-nested"
+    nested_dir.mkdir()
+    drive(["regrade", str(refund), "--checks", str(nested), "--pricing-source", "none", "--pricing-file", str(prices), "--json"],
+          nested_dir, expected_exit=1)
+    nested_receipt = json.loads((nested_dir / "regrade.stdout").read_text())
+    failed_map = {row["variant_id"]: row["failed_checks"] for row in nested_receipt["rows"]}
+    require(failed_map == {"exact": [], "substring": ["all(no_refund_policy) > tool_not_called(refund)"]},
+            f"Wrong nested regrade failed_checks: {failed_map}")
 
     decisions = {}
     for name, winners, status, code in [

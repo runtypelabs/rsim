@@ -2,9 +2,12 @@ use crate::decision::{DecisionEngine, DecisionProviderSpec};
 use crate::grader::{GradeResult, GradeStatus, GradingServices, JudgeUsageSummary, grade_episode_with_services};
 use crate::intercept::ToolObservation;
 use crate::judge::JudgeEngine;
+use crate::llm::ModelPricing;
 use crate::pack::SimPack;
+use crate::pricing::lookup_catalog_pricing;
 use crate::spec::{Assertion, AssertionSpec, TargetSpec};
 use anyhow::{Context, Result, bail, ensure};
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::AtomicU64;
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -80,6 +83,54 @@ fn validate_spec(spec: &AssertionSpec, counts: &mut CheckCounts) -> Result<()> {
 
 pub(super) fn uses_mock_decision(checks: &[Assertion], default_provider: Option<&DecisionProviderSpec>) -> bool {
     checks.iter().any(|entry| spec_uses_mock_decision(&entry.check, default_provider))
+}
+
+pub(super) fn unpriced_decision_models(
+    checks: &[Assertion],
+    default_provider: Option<&DecisionProviderSpec>,
+    default_model: Option<&str>,
+    prices: &BTreeMap<String, ModelPricing>,
+    catalog_prices: &BTreeMap<String, ModelPricing>,
+) -> Vec<String> {
+    let mut missing = BTreeSet::new();
+    for entry in checks {
+        collect_unpriced_decision_models(&entry.check, default_provider, default_model, prices, catalog_prices, &mut missing);
+    }
+    missing.into_iter().collect()
+}
+
+fn collect_unpriced_decision_models(
+    spec: &AssertionSpec,
+    default_provider: Option<&DecisionProviderSpec>,
+    default_model: Option<&str>,
+    prices: &BTreeMap<String, ModelPricing>,
+    catalog_prices: &BTreeMap<String, ModelPricing>,
+    missing: &mut BTreeSet<String>,
+) {
+    match spec {
+        AssertionSpec::Decision(check) => {
+            if let Some(provider @ DecisionProviderSpec::OpenAi { .. }) = check.provider.as_ref().or(default_provider) {
+                let model = check
+                    .model
+                    .as_deref()
+                    .filter(|m| !m.trim().is_empty())
+                    .or_else(|| default_model.filter(|m| !m.trim().is_empty()))
+                    .unwrap_or_else(|| provider.default_model());
+                if lookup_catalog_pricing(prices, model).or_else(|| lookup_catalog_pricing(catalog_prices, model)).is_none() {
+                    missing.insert(model.to_owned());
+                }
+            }
+        }
+        AssertionSpec::All { validators, .. } | AssertionSpec::Any { validators, .. } => {
+            for child in validators {
+                collect_unpriced_decision_models(child, default_provider, default_model, prices, catalog_prices, missing);
+            }
+        }
+        AssertionSpec::Not { validator, .. } => {
+            collect_unpriced_decision_models(validator, default_provider, default_model, prices, catalog_prices, missing);
+        }
+        _ => {}
+    }
 }
 
 fn spec_uses_mock_decision(spec: &AssertionSpec, default_provider: Option<&DecisionProviderSpec>) -> bool {

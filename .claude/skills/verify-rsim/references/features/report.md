@@ -139,6 +139,7 @@ and still fail its outcome check. The CLI suite also covers a warm cache, a
 23-recorded/1-end-to-end win, one unknown pair, and terminal confirmation advice.
 
 `fork --pricing-file` supplements older packs. New packs retain the catalog prices for their decision checks.
+`regrade` accepts `PricingArgs` (`--pricing-file`, `--pricing-source`, `--no-pricing-fetch`), warns in `--plan` when a live decision model has no local pricing, labels `--budget` as a configured cap rather than a spend estimate, and records failing child check paths on combinator checks (`all`/`any`/`not`) in receipt `failed_checks`.
 
 ## Gotchas
 

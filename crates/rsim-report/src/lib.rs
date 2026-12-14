@@ -1858,6 +1858,7 @@ mod tests {
             cost_usd: None,
             duration_ms: None,
             critical: false,
+            failed_children: Vec::new(),
         };
         let state = |a: AssertionOutcome| check_state(&a) == CheckState::NotScored;
         assert!(!state(check("world_sql(delivered)", "sql error: no such column", Some("no such column"))));

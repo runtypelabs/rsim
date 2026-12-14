@@ -204,8 +204,11 @@ struct RegradeArgs {
     /// Maximum concurrent episodes being scored.
     #[arg(long, default_value_t = 4)]
     concurrency: usize,
-    /// Positive estimated USD limit for judge calls. External checks manage their own spend.
-    #[arg(long, default_value_t = 25.0)]
+    #[arg(
+        long,
+        default_value_t = 25.0,
+        help = "Positive USD budget cap for judge calls (not a spend estimate). External checks manage their own spend."
+    )]
     budget: f64,
     /// Skip reading and writing cached judge verdicts.
     #[arg(long)]
@@ -213,6 +216,8 @@ struct RegradeArgs {
     /// Verify saved inputs and count checks without invoking a judge or hook.
     #[arg(long)]
     plan: bool,
+    #[command(flatten)]
+    pricing: PricingArgs,
     /// Print every row as JSON instead of only changed outcomes.
     #[arg(long)]
     json: bool,
@@ -728,7 +733,12 @@ fn print_step_replay(report: &step_replay::Report) {
 impl RegradeArgs {
     async fn execute(self) -> Result<ExitCode> {
         use rsim_core::regrade::{self, Request, Verdict};
-        let Self { run_dir, checks, against, out, variant, scenario, concurrency, budget, no_cache, plan, json } = self;
+        let Self { run_dir, checks, against, out, variant, scenario, concurrency, budget, no_cache, plan, pricing, json } = self;
+        let mut pricing: PricingOptions = pricing.into();
+        if plan {
+            pricing.no_fetch = true;
+        }
+        let rates = resolve_cli_pricing(&pricing).await?;
         let prepared = regrade::prepare(Request {
             run_dir: &run_dir,
             checks: &checks,
@@ -738,6 +748,8 @@ impl RegradeArgs {
             budget_usd: budget,
             concurrency,
             use_cache: !no_cache,
+            pricing_overrides: rates.overrides,
+            catalog_pricing: rates.catalog,
         })?;
         if plan {
             let p = &prepared.preview;
@@ -749,9 +761,15 @@ impl RegradeArgs {
                     p.episodes, p.judge_checks, p.external_checks
                 );
                 println!(
-                    "Up to {} episodes at once; estimated judge budget ${:.4}. External checks manage their own spend.",
+                    "Up to {} episodes at once; configured judge budget cap ${:.4} (not a spend estimate). External checks manage their own spend.",
                     p.concurrency, p.budget_usd
                 );
+                if !p.unpriced_decision_models.is_empty() {
+                    println!(
+                        "Warning: no pricing for decision model(s): {}; add [model_pricing] or pass --pricing-file.",
+                        p.unpriced_decision_models.join(", ")
+                    );
+                }
                 if p.simulated_judge {
                     println!("Mock judge: scores test the setup, not answer quality.");
                 }

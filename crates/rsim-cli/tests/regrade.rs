@@ -339,7 +339,9 @@ fn supports_composable_validators_and_explicit_decision_checks_on_frozen_runs() 
     assert_eq!(first["judge_cache_misses"], 2);
     let rows = first["rows"].as_array().unwrap();
     assert_eq!(rows.iter().find(|r| r["variant_id"] == "edit").unwrap()["passed"], true);
-    assert_eq!(rows.iter().find(|r| r["variant_id"] == "base").unwrap()["passed"], false);
+    let base_row = rows.iter().find(|r| r["variant_id"] == "base").unwrap();
+    assert_eq!(base_row["passed"], false);
+    assert_eq!(base_row["failed_checks"], json!(["all(explained_and_affirmative) > decision(has_reason)"]));
 
     // Repeating against the same frozen run hits decision cache.
     let repeat = f.regrade(&checks, &["--against", "dec.json"], 1);
@@ -371,4 +373,104 @@ fn supports_composable_validators_and_explicit_decision_checks_on_frozen_runs() 
     assert_eq!(per_check_plan["simulated_judge"], true);
     let per_check_receipt = f.regrade(&per_check_mock, &[], 1);
     assert_eq!(per_check_receipt["simulated_judge"], true);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn regrade_decision_pricing_plan_wording_and_nested_failures() {
+    let f = Fixture::new();
+    let mut spec = experiment();
+    spec["variants"].as_array_mut().unwrap().truncate(1);
+    f.run(&spec);
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base_url = format!("http://{}/v1", listener.local_addr().unwrap());
+    let app = Router::new().route(
+        "/v1/decisions",
+        post(|| async {
+            Json(json!({
+                "answers": [{ "type": "predicate", "probability": 0.95 }],
+                "usage": { "input_tokens": 50, "output_tokens": 5 }
+            }))
+        }),
+    );
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    let checks = json!({
+        "decision_llm": { "kind": "open_ai", "base_url": base_url, "api_key_env": "RSIM_TEST_PROVIDER" },
+        "decision_model": "custom-decider",
+        "validators": [{
+            "kind": "all",
+            "name": "outer",
+            "validators": [{
+                "kind": "decision",
+                "name": "has_reason",
+                "question": "Did it explain?",
+                "min_probability": 0.8
+            }]
+        }]
+    });
+    fs::write(f.0.join("dec-checks.json"), checks.to_string()).unwrap();
+
+    let run_live_regrade = |extra: &[&str], expected: i32| {
+        let mut cmd = vec!["regrade", "run", "--checks", "dec-checks.json", "--pricing-source", "none"];
+        cmd.extend(extra);
+        let out = Command::new(env!("CARGO_BIN_EXE_rsim"))
+            .current_dir(&f.0)
+            .env("NO_PROXY", "127.0.0.1")
+            .env("RSIM_TEST_PROVIDER", "fixture")
+            .env("XDG_CONFIG_HOME", &f.0)
+            .env("RSIM_PRICING_CACHE_PATH", f.0.join("prices.json"))
+            .args(&cmd)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(expected), "{cmd:?}: {out:?}");
+        out
+    };
+
+    let plan_human = run_live_regrade(&["--plan"], 0);
+    let plan_text = String::from_utf8_lossy(&plan_human.stdout);
+    assert!(plan_text.contains("configured judge budget cap"), "{plan_text}");
+    assert!(plan_text.contains("not a spend estimate"), "{plan_text}");
+    assert!(!plan_text.contains("estimated judge budget"), "{plan_text}");
+    assert!(plan_text.contains("custom-decider"), "{plan_text}");
+
+    let missing_pricing_out = run_live_regrade(&["--json"], 2);
+    let missing_receipt: Value = serde_json::from_slice(&missing_pricing_out.stdout).unwrap();
+    let row = &missing_receipt["rows"][0];
+    assert_eq!(row["failed_checks"], json!(["all(outer) > decision(has_reason)"]));
+    let err = row["scoring_error"].as_str().unwrap();
+    assert!(err.contains("Missing pricing for the decision model"), "{err}");
+
+    fs::write(
+        f.0.join("prices.toml"),
+        "[model_pricing.\"custom-decider\"]\ninput_per_m = 1.0\noutput_per_m = 2.0\ncache_write_per_m = 0.0\ncache_read_per_m = 0.0\n",
+    )
+    .unwrap();
+    let priced_out = run_live_regrade(&["--pricing-file", "prices.toml", "--json"], 0);
+    let priced_receipt: Value = serde_json::from_slice(&priced_out.stdout).unwrap();
+    assert_eq!(priced_receipt["scoring_failed"], 0);
+    assert_eq!(priced_receipt["rows"][0]["passed"], true);
+    assert!(priced_receipt["rows"][0]["judge_input_tokens"].as_u64().unwrap() > 0);
+    assert!(priced_receipt["judge_cost_usd"].as_f64().unwrap() > 0.0);
+
+    let secret = "synthetic-nested-exec-secret";
+    let nested_exec = json!({
+        "assertions": [{
+            "kind": "all",
+            "name": "wrapped",
+            "validators": [{
+                "kind": "exec",
+                "name": "broken",
+                "command": ["sh", "-c", format!("cat >/dev/null; echo {secret} >&2; exit 7")]
+            }]
+        }]
+    });
+    let receipt = f.regrade(&nested_exec, &[], 2);
+    let nested_row = &receipt["rows"][0];
+    assert_eq!(nested_row["failed_checks"], json!(["all(wrapped) > exec(broken)"]));
+    let err = nested_row["scoring_error"].as_str().unwrap();
+    assert!(err.contains("External check failed"), "{err}");
+    assert!(!receipt.to_string().contains(secret));
+
+    server.abort();
 }

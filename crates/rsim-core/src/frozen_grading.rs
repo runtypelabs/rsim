@@ -457,6 +457,7 @@ impl FrozenReceipt {
             cost_usd: Some(usage.cost_usd),
             duration_ms: Some(usage.duration_ms),
             critical: false,
+            failed_children: Vec::new(),
         }
     }
 }
