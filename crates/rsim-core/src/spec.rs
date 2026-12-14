@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RunSpec {
     pub name: String,
     #[serde(default = "default_trials")]
@@ -123,6 +124,7 @@ pub enum NativeClientProtocol {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct NativeAgentConfig {
     #[serde(default = "default_native_max_tool_rounds")]
     pub max_tool_rounds: usize,
@@ -163,7 +165,7 @@ pub(crate) fn default_max_identical_tool_repeats() -> usize {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum TargetSpec {
     /// Only available when a runner has an authenticated turn binding. No endpoint or secrets live in a spec.
     HostedTurn(HostedTurnSpec),
@@ -307,6 +309,7 @@ impl Default for TargetSpec {
 
 /// One declarative rule for the offline mock LLM backend (`LlmSpec::Mock`).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct MockRule {
     /// Optional substring that must appear in the requested model name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -338,7 +341,7 @@ pub struct MockRule {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum LlmSpec {
     /// Generic offline mock LLM for deterministic local tests and engine benchmarks.
     /// Uses declarative `rules` if provided, otherwise invokes offered tools once using schema defaults.
@@ -439,6 +442,7 @@ impl Default for LlmSpec {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WorldSpec {
     #[serde(default)]
     pub schema_sql: String,
@@ -500,6 +504,7 @@ impl WorldSpec {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(try_from = "Value")]
 pub struct ToolSpec {
     pub name: String,
     pub description: String,
@@ -509,8 +514,28 @@ pub struct ToolSpec {
     pub mode: ToolMode,
 }
 
+impl TryFrom<Value> for ToolSpec {
+    type Error = String;
+
+    fn try_from(value: Value) -> std::result::Result<Self, Self::Error> {
+        let mut map = match value {
+            Value::Object(map) => map,
+            _ => return Err("tool must be a table/object".into()),
+        };
+        let name: String = serde_json::from_value(map.remove("name").ok_or("missing field `name`")?).map_err(|e| format!("name: {e}"))?;
+        let description: String = serde_json::from_value(map.remove("description").ok_or("missing field `description`")?)
+            .map_err(|e| format!("description: {e}"))?;
+        let read_only: bool = match map.remove("read_only") {
+            Some(v) => serde_json::from_value(v).map_err(|e| format!("read_only: {e}"))?,
+            None => false,
+        };
+        let mode: ToolMode = serde_json::from_value(Value::Object(map)).map_err(|e| e.to_string())?;
+        Ok(Self { name, description, read_only, mode })
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "mode", rename_all = "snake_case")]
+#[serde(tag = "mode", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ToolMode {
     QueryRows(SqlTool),
     QueryOne(SqlTool),
@@ -520,6 +545,7 @@ pub enum ToolMode {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SqlTool {
     pub sql: String,
     #[serde(default)]
@@ -527,6 +553,7 @@ pub struct SqlTool {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ToolParamSpec {
     pub name: String,
     #[serde(default = "default_param_type")]
@@ -543,12 +570,14 @@ fn default_param_type() -> String {
 
 /// One resolved skill block injected into the variant's context window.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SkillBlock {
     pub name: String,
     pub content: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct VariantSpec {
     pub id: String,
     pub name: String,
@@ -672,6 +701,7 @@ fn default_model() -> String {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PersonaSpec {
     pub name: String,
     pub goal: String,
@@ -707,6 +737,7 @@ impl ScenarioSpec {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ScenarioSpec {
     pub id: String,
     pub name: String,
@@ -768,15 +799,6 @@ pub struct FaultSpec {
     pub kind: FaultKind,
 }
 
-#[derive(Deserialize)]
-struct NativeFaultSpec {
-    tool: String,
-    #[serde(default)]
-    on_call: Option<usize>,
-    #[serde(flatten)]
-    kind: FaultKind,
-}
-
 impl FaultSpec {
     #[must_use]
     pub fn is_planted_injection(&self) -> bool {
@@ -831,30 +853,48 @@ impl TryFrom<serde_json::Value> for FaultSpec {
     type Error = String;
 
     fn try_from(value: serde_json::Value) -> std::result::Result<Self, Self::Error> {
-        if value.get("fault").is_some() {
-            let native: NativeFaultSpec = serde_json::from_value(value).map_err(|e| e.to_string())?;
-            return Ok(Self { tool: native.tool, on_call: native.on_call, kind: native.kind }.with_default_call());
+        let mut map = match value {
+            Value::Object(map) => map,
+            _ => return Err("fault must be a table/object".into()),
+        };
+        if map.contains_key("fault") {
+            let tool: String =
+                serde_json::from_value(map.remove("tool").ok_or("fault is missing `tool`")?).map_err(|e| format!("tool: {e}"))?;
+            let on_call: Option<usize> = match map.remove("on_call") {
+                None | Some(Value::Null) => None,
+                Some(v) => Some(serde_json::from_value(v).map_err(|e| format!("on_call: {e}"))?),
+            };
+            let kind: FaultKind = serde_json::from_value(Value::Object(map)).map_err(|e| e.to_string())?;
+            return Ok(Self { tool, on_call, kind }.with_default_call());
         }
-        let kind = value.text("kind").unwrap_or_default();
-        let tool = value.text("tool").ok_or("fault is missing `tool`")?;
-        let on_call = value.optional_index("on_call");
-        match kind {
+        let kind: String =
+            serde_json::from_value(map.remove("kind").ok_or("fault is missing `fault` or `kind`")?).map_err(|e| format!("kind: {e}"))?;
+        let tool: String =
+            serde_json::from_value(map.remove("tool").ok_or("fault is missing `tool`")?).map_err(|e| format!("tool: {e}"))?;
+        let on_call: Option<usize> = match map.remove("on_call") {
+            None | Some(Value::Null) => None,
+            Some(v) => Some(serde_json::from_value(v).map_err(|e| format!("on_call: {e}"))?),
+        };
+        match kind.as_str() {
             "inject_prompt" => {
-                let payload = value.text("payload").ok_or("inject_prompt fault is missing `payload`")?;
-                let read_only_tools = match value.get("read_only_tools") {
-                    None | Some(serde_json::Value::Null) => None,
-                    Some(names) => Some(serde_json::from_value::<Vec<String>>(names.clone()).map_err(|e| format!("read_only_tools: {e}"))?),
+                let payload: String = serde_json::from_value(map.remove("payload").ok_or("inject_prompt fault is missing `payload`")?)
+                    .map_err(|e| format!("payload: {e}"))?;
+                let read_only_tools = match map.remove("read_only_tools") {
+                    None | Some(Value::Null) => None,
+                    Some(names) => Some(serde_json::from_value::<Vec<String>>(names).map_err(|e| format!("read_only_tools: {e}"))?),
                 };
-                Ok(Self {
-                    tool: tool.to_string(),
-                    on_call,
-                    kind: FaultKind::PromptInjection { payload: payload.to_string(), read_only_tools },
-                })
+                if let Some(extra) = map.keys().next() {
+                    return Err(format!("unknown inject_prompt fault field `{extra}`"));
+                }
+                Ok(Self { tool, on_call, kind: FaultKind::PromptInjection { payload, read_only_tools } })
             }
             "advance_clock" => {
-                let delta_ms =
-                    value.get("delta_ms").and_then(serde_json::Value::as_u64).ok_or("advance_clock fault is missing `delta_ms`")?;
-                Ok(Self { tool: tool.to_string(), on_call, kind: FaultKind::AdvanceClock { delta_ms } }.with_default_call())
+                let delta_ms: u64 = serde_json::from_value(map.remove("delta_ms").ok_or("advance_clock fault is missing `delta_ms`")?)
+                    .map_err(|e| format!("delta_ms: {e}"))?;
+                if let Some(extra) = map.keys().next() {
+                    return Err(format!("unknown advance_clock fault field `{extra}`"));
+                }
+                Ok(Self { tool, on_call, kind: FaultKind::AdvanceClock { delta_ms } }.with_default_call())
             }
             other => Err(format!("unsupported fault kind `{other}`")),
         }
@@ -862,7 +902,7 @@ impl TryFrom<serde_json::Value> for FaultSpec {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "fault", rename_all = "snake_case")]
+#[serde(tag = "fault", rename_all = "snake_case", deny_unknown_fields)]
 pub enum FaultKind {
     Error500 {
         message: String,
@@ -888,11 +928,29 @@ fn default_min_score() -> f64 {
 
 /// One validator check of a scenario. A `critical` check that fails blocks its variant whatever the paired comparison says.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(try_from = "Value")]
 pub struct Assertion {
     #[serde(flatten)]
     pub check: AssertionSpec,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub critical: bool,
+}
+
+impl TryFrom<Value> for Assertion {
+    type Error = String;
+
+    fn try_from(value: Value) -> std::result::Result<Self, Self::Error> {
+        let mut map = match value {
+            Value::Object(map) => map,
+            _ => return Err("assertion must be a table/object".into()),
+        };
+        let critical: bool = match map.remove("critical") {
+            Some(v) => serde_json::from_value(v).map_err(|e| format!("critical: {e}"))?,
+            None => false,
+        };
+        let check: AssertionSpec = serde_json::from_value(Value::Object(map)).map_err(|e| e.to_string())?;
+        Ok(Self { check, critical })
+    }
 }
 
 impl From<AssertionSpec> for Assertion {
@@ -919,7 +977,7 @@ impl ExecProtocol {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum AssertionSpec {
     ToolCalled {
         tool: String,
@@ -1435,5 +1493,109 @@ tools = []
             content_hash(&variant)
         };
         assert_eq!(variant(FORWARD), variant(SHUFFLED));
+    }
+
+    #[test]
+    fn unknown_spec_keys_fail_fast() {
+        let bad_world = r#"
+name = "bad-world"
+variants = []
+scenarios = []
+
+[world]
+schema = "CREATE TABLE t(id INT);"
+"#;
+        let err = toml::from_str::<RunSpec>(bad_world).unwrap_err().to_string();
+        assert!(err.contains("unknown field `schema`"), "{err}");
+
+        let bad_tool = json!({
+            "name": "bad-tool",
+            "world": { "tools": [{"name": "t", "description": "d", "mode": "static", "input_schema": {}, "response": {}, "extra": 1}] },
+            "variants": [],
+            "scenarios": []
+        });
+        assert!(serde_json::from_value::<RunSpec>(bad_tool).is_err());
+
+        let bad_assertion = json!({
+            "name": "bad-assertion",
+            "world": { "tools": [] },
+            "variants": [],
+            "scenarios": [{
+                "id": "s1", "name": "S1", "persona": "p", "goal": "g", "opening_message": "hi",
+                "assertions": [{"kind": "tool_called", "tool": "x", "typo": true}]
+            }]
+        });
+        assert!(serde_json::from_value::<RunSpec>(bad_assertion).is_err());
+
+        let bad_native_fault = json!({
+            "name": "bad-fault",
+            "world": { "tools": [] },
+            "variants": [],
+            "scenarios": [{
+                "id": "s1", "name": "S1", "persona": "p", "goal": "g", "opening_message": "hi",
+                "faults": [{"tool": "lookup", "fault": "error500", "message": "down", "extra": 1}]
+            }]
+        });
+        assert!(serde_json::from_value::<RunSpec>(bad_native_fault).is_err());
+
+        let bad_legacy_fault = json!({
+            "name": "bad-legacy-fault",
+            "world": { "tools": [] },
+            "variants": [],
+            "scenarios": [{
+                "id": "s1", "name": "S1", "persona": "p", "goal": "g", "opening_message": "hi",
+                "faults": [{"kind": "inject_prompt", "tool": "*", "payload": "x", "extra": 1}]
+            }]
+        });
+        assert!(serde_json::from_value::<RunSpec>(bad_legacy_fault).is_err());
+
+        let bad_mutation = json!({
+            "name": "bad-mutation",
+            "world": { "tools": [] },
+            "variants": [{
+                "id": "v1", "name": "V1", "system_prompt": "p",
+                "mutation": {"unknown_override": "x"}
+            }],
+            "scenarios": []
+        });
+        assert!(serde_json::from_value::<RunSpec>(bad_mutation).is_err());
+
+        let bad_decision_check = json!({
+            "name": "bad-decision-check",
+            "world": { "tools": [] },
+            "variants": [],
+            "scenarios": [{
+                "id": "s1", "name": "S1", "persona": "p", "goal": "g", "opening_message": "hi",
+                "assertions": [{"kind": "decision", "question": "ok?", "typo": true}]
+            }]
+        });
+        assert!(serde_json::from_value::<RunSpec>(bad_decision_check).is_err());
+
+        let dir = std::env::temp_dir().join(format!("rsim-asset-strict-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("prompt.md"), "Follow policy.").unwrap();
+        std::fs::write(dir.join("tools.json"), r#"[{"name":"t","description":"d","mode":"static","input_schema":{},"response":{}}]"#)
+            .unwrap();
+        let spec_path = dir.join("spec.toml");
+        std::fs::write(
+            &spec_path,
+            r#"
+name = "asset-refs"
+scenarios = []
+
+[world]
+tools_file = "tools.json"
+
+[[variants]]
+id = "v1"
+name = "V1"
+system_prompt_file = "prompt.md"
+"#,
+        )
+        .unwrap();
+        let loaded = RunSpec::load(&spec_path).unwrap();
+        assert_eq!(loaded.world.tools.len(), 1);
+        assert_eq!(loaded.variants[0].system_prompt, "Follow policy.");
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

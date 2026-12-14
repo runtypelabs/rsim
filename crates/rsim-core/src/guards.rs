@@ -38,7 +38,7 @@ impl GuardViolationAction {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct GuardErrorDesign {
     pub code: String,
     pub message: String,
@@ -49,7 +49,7 @@ pub struct GuardErrorDesign {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct GuardOnViolation {
     pub action: GuardViolationAction,
     pub error_design: GuardErrorDesign,
@@ -72,7 +72,7 @@ pub enum GuardPredicateOp {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct GuardFieldCondition {
     pub path: String,
     pub op: GuardPredicateOp,
@@ -81,7 +81,7 @@ pub struct GuardFieldCondition {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct GuardArgMatch {
     pub arg_path: String,
     #[serde(default)]
@@ -105,7 +105,7 @@ pub enum BudgetScope {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum GuardRule {
     #[serde(rename_all = "camelCase")]
     RequirePriorCall {
@@ -171,7 +171,7 @@ fn default_true_bool() -> bool {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RuntimeGuard {
     pub id: String,
     pub name: String,

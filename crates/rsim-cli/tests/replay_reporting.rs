@@ -9,7 +9,7 @@ fn native_replay_reports_misses_and_argument_substitutions_without_fake_passes()
     let path = dir.join("spec.json");
     let seeds = dir.join("seeds.json");
     let mut spec = json!({
-        "name":"replay reporting","trials":1,"concurrency":1,"wave_cache_warming":false,"llm":{"kind":"mock","base_latency_ms":0,"rules":[{"unless_tool_called":"lookup_order","user_contains":"ORD-123","call_tool":"lookup_order","call_args":{"order_id":"ORD-123"}},{"user_contains":"ORD-123","reply":"Order delivered."}],"default_reply":"Order delivered."},
+        "name":"replay reporting","trials":1,"concurrency":1,"wave_cache_warming":false,"llm":{"kind":"mock","base_latency_ms":0,"rules":[{"unless_tool_called":"lookup_order","user_contains":"ORD-123","call_tool":"lookup_order","call_args":{"order_id":"ORD-123"}},{"user_contains":"ORD-123","reply":"Order delivered."}]},
         "world":{"tools":[{"name":"lookup_order","description":"lookup","mode":"recorded","input_schema":{"type":"object"}}]},
         "variants":[{"id":"base","name":"baseline","system_prompt":"Help with orders."}],
         "scenarios":[], "trace_seeds_file":"seeds.json", "grade_trace_seeds":false

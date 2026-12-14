@@ -265,7 +265,7 @@ def release_example(name, winners):
         "world": {"tools": []}, "scenarios": scenarios,
         "variants": [{"id": arm, "name": arm, "is_baseline": arm == "base", "model": "mock", "system_prompt": arm}
                      for arm in arms],
-        "llm": {"kind": "mock", "base_latency_ms": 0, "jitter_ms": 0, "default_reply": "FAIL",
+        "llm": {"kind": "mock", "base_latency_ms": 0, "jitter_ms": 0,
                 "rules": [{"system_contains": arm, "user_contains": arm, "reply": "PASS"} for arm in arms]},
     }
 
