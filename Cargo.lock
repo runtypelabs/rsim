@@ -1185,7 +1185,7 @@ dependencies = [
 
 [[package]]
 name = "rsim"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -1202,7 +1202,7 @@ dependencies = [
 
 [[package]]
 name = "rsim-core"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -1226,7 +1226,7 @@ dependencies = [
 
 [[package]]
 name = "rsim-report"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "anyhow",
  "rsim-core",
@@ -1235,7 +1235,7 @@ dependencies = [
 
 [[package]]
 name = "rsim-runner"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "anyhow",
  "axum",
