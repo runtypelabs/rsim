@@ -13,6 +13,8 @@ Read the bundled reference files on demand rather than guessing schemas or flags
 
 ## 0. Ensure `rsim` Is Installed
 
+The v0.6.5 release predates the release decision fields below. Use a build from current source or a newer release before relying on them. Do not infer approval from exit code 0 alone.
+
 Check whether `rsim` is already available before running commands (`command -v rsim && rsim --version`, or check `RSIM_BINARY`). If `rsim` is missing, confirm with the user before installing and pick the path that fits the environment:
 
 - **Install script (macOS and Linux, no token needed):** downloads the prebuilt binary, checks its SHA-256 digest and installs to `~/.local/bin` (or `RSIM_INSTALL_DIR`):
@@ -21,19 +23,14 @@ Check whether `rsim` is already available before running commands (`command -v r
   export PATH="$HOME/.local/bin:$PATH"   # skip if ~/.local/bin is already on PATH
   rsim --version
   ```
-- **Prebuilt npm package (Node.js `>=20`, GitHub Packages):** requires `NODE_AUTH_TOKEN` (a GitHub token with `read:packages`; `npm` does not read `NODE_AUTH_TOKEN` automatically unless passed as `_authToken`):
-  ```sh
-  npm install --global --registry=https://npm.pkg.github.com \
-    --//npm.pkg.github.com/:_authToken="$NODE_AUTH_TOKEN" @runtypelabs/rsim
-  rsim --version
-  ```
+- **Windows x64:** download `rsim-x86_64-pc-windows-msvc.exe` from [GitHub Releases](https://github.com/runtypelabs/rsim/releases/latest), verify it against `SHA256SUMS`, and rename it to `rsim.exe` on `PATH`.
 - **Build from source (rustup-managed Rust toolchain pinned in `rust-toolchain.toml`):**
   ```sh
   git clone https://github.com/runtypelabs/rsim.git
   cargo install --locked --path rsim/crates/rsim-cli
   rsim --version
   ```
-- **Local checkout or custom binary:** invoke `./target/debug/rsim` directly or export `RSIM_BINARY=/path/to/rsim`.
+- **Local checkout or custom binary:** invoke `./target/debug/rsim` directly or, if using the npm launcher, export `RSIM_BINARY=/path/to/rsim`.
 
 ## 1. Choose the Right Workflow First
 

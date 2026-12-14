@@ -89,3 +89,5 @@ This queries local model catalogs without inference. Follow the
 [live verification guide](.claude/skills/verify-rsim/references/features/live.md)
 to opt in to a single synthetic shipment lookup or a multi-interface benchmark.
 Neither is part of `all` or CI.
+
+Maintainers: see the [release checklist](docs/releasing.md) for packaging and publication.

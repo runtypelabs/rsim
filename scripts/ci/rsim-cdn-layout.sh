@@ -7,6 +7,7 @@ out=${3:?output directory}
 site=${4:?install host URL (e.g. https://get.runtype.com)}
 site=${site%/}
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "Invalid semver: $version" >&2; exit 1; }
+[[ -s "$binaries/LICENSE.txt" ]] || { echo "Missing or empty LICENSE.txt in $binaries" >&2; exit 1; }
 prefix="rsim/$version"
 release="$out/$prefix"
 mkdir -p "$release"
@@ -32,4 +33,8 @@ while IFS= read -r line; do
     printf '%s\n' "$line"
   fi
 done < "$root/install/install.sh.in" > "$release/install.sh"
-printf '%s  %s/install.sh\n' "$(digest "$release/install.sh")" "$prefix" >> "$release/SHA256SUMS"
+cp "$binaries/LICENSE.txt" "$release/LICENSE.txt"
+for file in install.sh LICENSE.txt; do
+  hash=$(digest "$release/$file")
+  printf '%s  %s/%s\n' "$hash" "$prefix" "$file" >> "$release/SHA256SUMS"
+done
