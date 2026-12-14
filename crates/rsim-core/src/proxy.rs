@@ -96,14 +96,12 @@ fn captured_seed_id(session_id: &str, opening: &str, digest_chars: usize) -> Str
 }
 
 fn captured_seed_id_indexed(session_id: &str, opening: &str, index: usize, digest_chars: usize) -> String {
-    if index == 0 {
-        return captured_seed_id(session_id, opening, digest_chars);
-    }
     let mut h = Sha256::new();
+    h.update((session_id.len() as u64).to_be_bytes());
     h.update(session_id.as_bytes());
+    h.update((opening.len() as u64).to_be_bytes());
     h.update(opening.as_bytes());
-    h.update(b"#");
-    h.update(index.to_string().as_bytes());
+    h.update((index as u64).to_be_bytes());
     format!("simseed_{}", &hex::encode(h.finalize())[..digest_chars])
 }
 
@@ -119,38 +117,219 @@ fn is_opening_turn(call: &CapturedCall) -> bool {
     })
 }
 
-fn continues_chain(prev: &CapturedCall, next: &CapturedCall) -> Option<(bool, usize)> {
-    if prev.protocol != next.protocol
-        || prev.system_prompt != next.system_prompt
-        || prev.discovered_tools.is_empty() != next.discovered_tools.is_empty()
-    {
+fn response_tool_call_ids(protocol: WireProtocol, response: &JsonValue) -> Vec<String> {
+    let mut ids = Vec::new();
+    match protocol {
+        WireProtocol::OpenAiChat => {
+            if let Some(calls) = response["choices"][0]["message"]["tool_calls"].as_array() {
+                for c in calls {
+                    if let Some(id) = c["id"].as_str().filter(|s| !s.is_empty()) {
+                        ids.push(id.to_string());
+                    }
+                }
+            }
+        }
+        WireProtocol::AnthropicMessages => {
+            if let Some(blocks) = response["content"].as_array() {
+                for b in blocks {
+                    if b["type"].as_str() == Some("tool_use")
+                        && let Some(id) = b["id"].as_str().filter(|s| !s.is_empty())
+                    {
+                        ids.push(id.to_string());
+                    }
+                }
+            }
+        }
+        WireProtocol::OpenAiResponses => {
+            if let Some(items) = response["output"].as_array() {
+                for item in items {
+                    if item["type"].as_str() == Some("function_call")
+                        && let Some(id) = item["call_id"].as_str().or_else(|| item["id"].as_str()).filter(|s| !s.is_empty())
+                    {
+                        ids.push(id.to_string());
+                    }
+                }
+            }
+        }
+    }
+    ids
+}
+
+fn suffix_tool_call_ids(protocol: WireProtocol, messages: &[JsonValue]) -> HashSet<String> {
+    let mut ids = HashSet::new();
+    for m in messages {
+        match protocol {
+            WireProtocol::OpenAiChat => {
+                if let Some(calls) = m["tool_calls"].as_array() {
+                    for c in calls {
+                        if let Some(id) = c["id"].as_str().filter(|s| !s.is_empty()) {
+                            ids.insert(id.to_string());
+                        }
+                    }
+                }
+                if let Some(id) = m["tool_call_id"].as_str().filter(|s| !s.is_empty()) {
+                    ids.insert(id.to_string());
+                }
+            }
+            WireProtocol::AnthropicMessages => {
+                if let Some(blocks) = m["content"].as_array() {
+                    for b in blocks {
+                        if b["type"].as_str() == Some("tool_use")
+                            && let Some(id) = b["id"].as_str().filter(|s| !s.is_empty())
+                        {
+                            ids.insert(id.to_string());
+                        }
+                        if b["type"].as_str() == Some("tool_result")
+                            && let Some(id) = b["tool_use_id"].as_str().filter(|s| !s.is_empty())
+                        {
+                            ids.insert(id.to_string());
+                        }
+                    }
+                }
+            }
+            WireProtocol::OpenAiResponses => {
+                if matches!(m["type"].as_str(), Some("function_call" | "function_call_output"))
+                    && let Some(id) = m["call_id"].as_str().or_else(|| m["id"].as_str()).filter(|s| !s.is_empty())
+                {
+                    ids.insert(id.to_string());
+                }
+            }
+        }
+    }
+    ids
+}
+
+fn response_continuation_match(prev: &CapturedCall, next_suffix: &[JsonValue]) -> Option<u8> {
+    let Some(ref resp) = prev.response else {
+        return Some(1);
+    };
+    let prev_ids = response_tool_call_ids(prev.protocol, resp);
+    if !prev_ids.is_empty() {
+        let next_ids = suffix_tool_call_ids(prev.protocol, next_suffix);
+        if !next_ids.is_empty() {
+            if prev_ids.iter().all(|id| next_ids.contains(id)) {
+                return Some(2);
+            }
+            if prev_ids.iter().any(|id| next_ids.contains(id)) {
+                return Some(1);
+            }
+            return None;
+        }
+    }
+    if let Some(prev_text) = extract_response_text(prev.protocol, resp).filter(|t| !t.is_empty()) {
+        let assistant_texts: Vec<String> = next_suffix
+            .iter()
+            .filter(|m| m["role"].as_str() == Some("assistant"))
+            .filter_map(|m| extract_text_content(m.get("content")))
+            .filter(|t| !t.is_empty())
+            .collect();
+        if !assistant_texts.is_empty() {
+            return Some(if assistant_texts.iter().any(|t| t == &prev_text) { 2 } else { 0 });
+        }
+    }
+    Some(1)
+}
+
+fn continues_chain(prev: &CapturedCall, next: &CapturedCall) -> Option<(bool, u8, usize)> {
+    if prev.protocol != next.protocol {
         return None;
     }
-    if prev.protocol == WireProtocol::OpenAiResponses
-        && let Some(prev_resp_id) = prev.response.as_ref().and_then(|r| r["id"].as_str())
-        && !prev_resp_id.is_empty()
-        && next.request["previous_response_id"].as_str() == Some(prev_resp_id)
+    if next.protocol == WireProtocol::OpenAiResponses
+        && let Some(linked_id) = next.request["previous_response_id"].as_str().filter(|s| !s.is_empty())
     {
-        return Some((true, usize::MAX));
+        if prev.response.as_ref().and_then(|r| r["id"].as_str()) == Some(linked_id) {
+            return Some((true, 3, usize::MAX));
+        }
+        return (prev.request == next.request && !(prev.response.is_some() && (200..300).contains(&prev.status))).then_some((false, 1, 0));
+    }
+    if prev.system_prompt != next.system_prompt || prev.discovered_tools.is_empty() != next.discovered_tools.is_empty() {
+        return None;
     }
     let prev_msgs = conversation_messages(prev);
     let next_msgs = conversation_messages(next);
     if prev_msgs.is_empty() && !next_msgs.is_empty() {
-        return (prev.protocol == WireProtocol::OpenAiResponses && prev.request["input"].is_string() && !is_opening_turn(next))
-            .then_some((true, 1));
+        if prev.protocol == WireProtocol::OpenAiResponses && prev.request["input"].is_string() && !is_opening_turn(next) {
+            let resp_match = response_continuation_match(prev, next_msgs)?;
+            return Some((true, resp_match, 1));
+        }
+        return None;
     }
     if prev_msgs.is_empty() || next_msgs.is_empty() {
         let succeeded = prev.response.is_some() && (200..300).contains(&prev.status);
-        return (!succeeded).then_some((false, 0));
+        return (!succeeded).then_some((false, 1, 0));
     }
     if next_msgs.len() > prev_msgs.len() {
-        (next_msgs[..prev_msgs.len()] == *prev_msgs).then_some((true, prev_msgs.len()))
+        if next_msgs[..prev_msgs.len()] == *prev_msgs {
+            let resp_match = response_continuation_match(prev, &next_msgs[prev_msgs.len()..])?;
+            Some((true, resp_match, prev_msgs.len()))
+        } else {
+            None
+        }
     } else if next_msgs.len() == prev_msgs.len() && next_msgs == prev_msgs {
         let completed_opening = is_opening_turn(prev) && prev.response.is_some() && (200..300).contains(&prev.status);
-        (!completed_opening).then_some((false, prev_msgs.len()))
+        (!completed_opening).then_some((false, 1, prev_msgs.len()))
     } else {
         None
     }
+}
+
+fn captured_follow_ups_for_chain(group: &[&CapturedCall]) -> Vec<TraceSeedFollowUpTurn> {
+    let has_linked = group
+        .iter()
+        .skip(1)
+        .any(|c| c.protocol == WireProtocol::OpenAiResponses && c.request["previous_response_id"].as_str().is_some_and(|s| !s.is_empty()));
+    if !has_linked {
+        return group.iter().rev().find(|c| !conversation_messages(c).is_empty()).map_or_else(Vec::new, |c| captured_follow_ups(c));
+    }
+    let mut turns = captured_follow_ups(group[0]);
+    let mut pending_replies = Vec::new();
+    if let Some(reply) = group[0].response.as_ref().and_then(|r| extract_response_text(group[0].protocol, r)).filter(|t| !t.is_empty()) {
+        pending_replies.push(reply);
+    }
+    for pair in group.windows(2) {
+        let (prev, call) = (pair[0], pair[1]);
+        if call.request == prev.request {
+            if let Some(reply) = call.response.as_ref().and_then(|r| extract_response_text(call.protocol, r)).filter(|t| !t.is_empty()) {
+                pending_replies.clear();
+                pending_replies.push(reply);
+            }
+            continue;
+        }
+        if call.protocol == WireProtocol::OpenAiResponses && call.request["previous_response_id"].as_str().is_some_and(|s| !s.is_empty()) {
+            if let Some(text) = call.request["input"].as_str().filter(|t| !t.is_empty()) {
+                turns.push(TraceSeedFollowUpTurn {
+                    recorded_assistant_reply: (!pending_replies.is_empty()).then(|| pending_replies.join("\n")),
+                    next_user_message: text.to_string(),
+                    recorded_at: None,
+                });
+                pending_replies.clear();
+            } else if let Some(items) = call.request["input"].as_array() {
+                for item in items {
+                    let Some(role @ ("user" | "assistant")) = item["role"].as_str() else { continue };
+                    let Some(text) = extract_text_content(item.get("content")).filter(|t| !t.is_empty()) else { continue };
+                    match role {
+                        "assistant" => pending_replies.push(text),
+                        "user" => {
+                            turns.push(TraceSeedFollowUpTurn {
+                                recorded_assistant_reply: (!pending_replies.is_empty()).then(|| pending_replies.join("\n")),
+                                next_user_message: text,
+                                recorded_at: None,
+                            });
+                            pending_replies.clear();
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        } else {
+            turns = captured_follow_ups(call);
+            pending_replies.clear();
+        }
+        if let Some(reply) = call.response.as_ref().and_then(|r| extract_response_text(call.protocol, r)).filter(|t| !t.is_empty()) {
+            pending_replies.push(reply);
+        }
+    }
+    turns
 }
 
 fn partition_conversation_chains<'a>(group: Vec<&'a CapturedCall>) -> Vec<Vec<&'a CapturedCall>> {
@@ -353,19 +532,10 @@ impl ProxyConfig {
                     }
                 }
 
-                let longest_call = group
-                    .iter()
-                    .copied()
-                    .enumerate()
-                    .max_by_key(|(idx, c)| (conversation_messages(c).len(), *idx))
-                    .map_or(group[group.len() - 1], |(_, c)| c);
-                let max_len = conversation_messages(longest_call).len();
                 let final_output = group
                     .iter()
                     .rev()
-                    .filter(|c| conversation_messages(c).len() == max_len)
                     .find_map(|c| c.response.as_ref().and_then(|r| extract_response_text(c.protocol, r)))
-                    .or_else(|| group.iter().rev().find_map(|c| c.response.as_ref().and_then(|r| extract_response_text(c.protocol, r))))
                     .unwrap_or_default();
                 let total_cost: f64 =
                     group.iter().filter_map(|c| c.usage.as_ref()).map(|u| crate::budget::usd_from_micros(u.cost_microdollars)).sum();
@@ -391,7 +561,7 @@ impl ProxyConfig {
                     branch_turn_index: None,
                     override_user_message: None,
                     opening_messages,
-                    recorded_follow_up_turns: captured_follow_ups(longest_call),
+                    recorded_follow_up_turns: captured_follow_ups_for_chain(&group),
                     recorded_tool_calls,
                     recorded_model_calls,
                     recorded_outcome: RecordedOutcomeSeed {
@@ -1125,18 +1295,60 @@ mod tests {
         capture(
             &chained,
             WireProtocol::OpenAiResponses,
-            json!({"model": "m", "input": "hello"}),
+            json!({"model": "m", "instructions": "Be brief.", "input": [{"role": "user", "content": "hello"}]}),
             json!({"id": "resp_1", "output": [{"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "step 1"}]}]}),
         );
         capture(
             &chained,
             WireProtocol::OpenAiResponses,
-            json!({"model": "m", "previous_response_id": "resp_1", "input": [{"role": "user", "content": "next"}]}),
+            json!({"model": "m", "previous_response_id": "resp_1", "input": "next"}),
             json!({"id": "resp_2", "output": [{"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "step 2"}]}]}),
         );
         let chained_seeds = chained.export_trace_seeds();
         assert_eq!(chained_seeds.len(), 1);
         assert_eq!(chained_seeds[0].recorded_model_calls.len(), 2);
         assert_eq!(chained_seeds[0].recorded_outcome.final_output, "step 2");
+        assert_eq!(chained_seeds[0].recorded_follow_up_turns.len(), 1);
+        assert_eq!(chained_seeds[0].recorded_follow_up_turns[0].next_user_message, "next");
+        assert_eq!(chained_seeds[0].recorded_follow_up_turns[0].recorded_assistant_reply.as_deref(), Some("step 1"));
+        assert_eq!(chained.draft_spec("chained", None).scenarios[0].max_turns, 2);
+
+        let overlapped = ProxyConfig::new(String::new(), String::new());
+        let tc1 = json!({"role": "assistant", "content": null, "tool_calls": [{"id": "c_trial_1", "type": "function", "function": {"name": "lookup_order", "arguments": "{\"id\":\"1\"}"}}]});
+        let tc2 = json!({"role": "assistant", "content": null, "tool_calls": [{"id": "c_trial_2", "type": "function", "function": {"name": "lookup_order", "arguments": "{\"id\":\"2\"}"}}]});
+        let tr1 = json!({"role": "tool", "tool_call_id": "c_trial_1", "content": "{\"status\":\"t1\"}"});
+        let tr2 = json!({"role": "tool", "tool_call_id": "c_trial_2", "content": "{\"status\":\"t2\"}"});
+        capture(
+            &overlapped,
+            WireProtocol::OpenAiChat,
+            json!({"model": "m", "tools": tools, "messages": [&sys, &user]}),
+            json!({"choices": [{"message": tc1}]}),
+        );
+        capture(
+            &overlapped,
+            WireProtocol::OpenAiChat,
+            json!({"model": "m", "tools": tools, "messages": [&sys, &user]}),
+            json!({"choices": [{"message": tc2}]}),
+        );
+        capture(
+            &overlapped,
+            WireProtocol::OpenAiChat,
+            json!({"model": "m", "tools": tools, "messages": [&sys, &user, &tc2, &tr2]}),
+            json!({"choices": [{"message": {"role": "assistant", "content": "Done 2"}}]}),
+        );
+        capture(
+            &overlapped,
+            WireProtocol::OpenAiChat,
+            json!({"model": "m", "tools": tools, "messages": [&sys, &user, &tc1, &tr1]}),
+            json!({"choices": [{"message": {"role": "assistant", "content": "Done 1"}}]}),
+        );
+        let overlapped_seeds = overlapped.export_trace_seeds();
+        assert_eq!(overlapped_seeds.len(), 2);
+        assert_eq!(overlapped_seeds[0].recorded_tool_calls[0].source_tool_execution_id.as_deref(), Some("c_trial_1"));
+        assert_eq!(overlapped_seeds[0].recorded_outcome.final_output, "Done 1");
+        assert_eq!(overlapped_seeds[1].recorded_tool_calls[0].source_tool_execution_id.as_deref(), Some("c_trial_2"));
+        assert_eq!(overlapped_seeds[1].recorded_outcome.final_output, "Done 2");
+
+        assert_ne!(captured_seed_id_indexed("s", "hello", 1, 12), captured_seed_id_indexed("s", "hello#1", 0, 12));
     }
 }

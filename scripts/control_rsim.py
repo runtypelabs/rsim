@@ -361,6 +361,132 @@ def verify_step_replay_partial_and_truncation(folder):
         server.server_close()
 
 
+def verify_proxy_partitioning(folder):
+    import http.server
+    import signal
+    import threading
+    import urllib.request
+
+    state = {"count": 0}
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, format, *args):
+            return
+
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length", "0"))
+            body = json.loads(self.rfile.read(length) or b"{}")
+            idx = state["count"]
+            state["count"] += 1
+            msgs = body.get("messages", [])
+            has_tools = bool(body.get("tools"))
+            if not has_tools:
+                msg = {"role": "assistant", "content": "AUXILIARY_LABEL"}
+            elif len(msgs) <= 2:
+                call_id = f"c_{idx}"
+                msg = {
+                    "role": "assistant",
+                    "content": None,
+                    "tool_calls": [{
+                        "id": call_id,
+                        "type": "function",
+                        "function": {"name": "lookup_order", "arguments": '{"id":"ORD-100"}'},
+                    }],
+                }
+            else:
+                tool_call_id = msgs[-1].get("tool_call_id", "unknown")
+                msg = {"role": "assistant", "content": f"Delivered via {tool_call_id}"}
+            raw = json.dumps({
+                "choices": [{"finish_reason": "stop", "message": msg}],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 5},
+            }).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    upstream_port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    proxy_proc = None
+    try:
+        proxy_dir = folder / "proxy-partition-check"
+        proxy_dir.mkdir()
+        seeds_out = proxy_dir / "seeds.jsonl"
+        env = {**os.environ, "NO_PROXY": "127.0.0.1", "RSIM_PRICING_SOURCE": "none"}
+        env.pop("RSIM_OFFLINE", None)
+        proxy_proc = subprocess.Popen(
+            [
+                str(BINARY), "proxy",
+                "--port", "0",
+                "--upstream", f"http://127.0.0.1:{upstream_port}/v1",
+                "--out", str(seeds_out),
+                "--pricing-source", "none",
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            env=env,
+            cwd=ROOT,
+        )
+        base_url = None
+        for _ in range(20):
+            line = proxy_proc.stderr.readline()
+            if not line:
+                break
+            if "rsim proxy listening on " in line:
+                base_url = line.split("rsim proxy listening on ", 1)[1].strip()
+                break
+        require(base_url is not None, "rsim proxy did not report its listening address")
+
+        def post_chat(payload):
+            req = urllib.request.Request(
+                f"{base_url}/v1/chat/completions",
+                data=json.dumps(payload).encode(),
+                headers={"Content-Type": "application/json", "Authorization": "Bearer sk-test"},
+            )
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                return json.loads(resp.read())
+
+        tools = [{"type": "function", "function": {"name": "lookup_order", "description": "Look up order", "parameters": {"type": "object"}}}]
+        sys_msg = {"role": "system", "content": "You are a support agent."}
+        user_msg = {"role": "user", "content": "check order ORD-100"}
+
+        r1 = post_chat({"model": "m", "tools": tools, "messages": [sys_msg, user_msg]})
+        tc1 = r1["choices"][0]["message"]
+        post_chat({
+            "model": "m", "tools": tools,
+            "messages": [sys_msg, user_msg, tc1, {"role": "tool", "tool_call_id": tc1["tool_calls"][0]["id"], "content": "ok"}],
+        })
+        post_chat({"model": "m", "messages": [{"role": "system", "content": "Classify intent"}, user_msg]})
+        r2 = post_chat({"model": "m", "tools": tools, "messages": [sys_msg, user_msg]})
+        tc2 = r2["choices"][0]["message"]
+        post_chat({
+            "model": "m", "tools": tools,
+            "messages": [sys_msg, user_msg, tc2, {"role": "tool", "tool_call_id": tc2["tool_calls"][0]["id"], "content": "ok"}],
+        })
+
+        proxy_proc.send_signal(signal.SIGINT)
+        _, stderr_tail = proxy_proc.communicate(timeout=10)
+        require(proxy_proc.returncode == 0, f"rsim proxy exited with {proxy_proc.returncode}: {stderr_tail}")
+        seeds = [json.loads(line) for line in seeds_out.read_text().splitlines() if line.strip()]
+        require(len(seeds) == 3, f"Expected 3 partitioned seeds (2 tool trials + 1 auxiliary), got {len(seeds)}: {seeds}")
+        tool_seeds = [s for s in seeds if s.get("recordedToolCalls")]
+        require(len(tool_seeds) == 2, f"Expected 2 distinct tool-using seeds, got {len(tool_seeds)}: {seeds}")
+        require(tool_seeds[0]["id"] != tool_seeds[1]["id"], f"Repeated trials collided on seed ID: {tool_seeds}")
+        outputs = [s["recordedOutcome"]["finalOutput"] for s in tool_seeds]
+        require(all(o.startswith("Delivered via c_") for o in outputs) and "AUXILIARY_LABEL" not in outputs,
+                f"Auxiliary no-tools call clobbered finalOutput: {outputs}")
+    finally:
+        if proxy_proc is not None and proxy_proc.poll() is None:
+            proxy_proc.kill()
+            proxy_proc.wait(timeout=5)
+        server.shutdown()
+        server.server_close()
+
+
 def lessons(folder):
     def run(name, spec, code):
         out = folder / name
@@ -449,6 +575,7 @@ def lessons(folder):
             "Wrong cold --plan spend unknown wording")
 
     verify_step_replay_partial_and_truncation(folder)
+    verify_proxy_partitioning(folder)
 
     loss_spec = folder / "one-loss.json"
     loss_spec.write_text(json.dumps(release_example("one-loss", ["base"] + ["base cand"] * 23), indent=2))
