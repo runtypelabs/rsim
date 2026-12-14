@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+## 0.9.0
+
+### Features
+
+- Screen mock agent prompts offline, debug one recorded suffix, and confirm the finalists together on held-out cases with `scripts/screen_confirm.py`. Inspect separate work allowances and local exposure history.
+- Reject unknown fields across `RunSpec` and nested spec tables (`[world]`, `[llm]`, `[target]`, `[[world.tools]]`, `[[variants]]`, `[variants.mutation]`, `[[variants.guards]]`, `[[scenarios]]`, `[[scenarios.assertions]]`, `[[scenarios.faults]]`, and `[decision_llm]`) so typos such as `schema` instead of `schema_sql` fail fast on load instead of being silently ignored.
+- Wire `PricingArgs` (`--pricing-file`, `--pricing-source`, `--no-pricing-fetch`) into `rsim regrade`, surface missing decision-model pricing explicitly in `--plan` and receipts instead of a generic scoring failure, clarify `--plan` budget output as a configured cap rather than a spend estimate, and include failing child check labels on `all`/`any`/`not` combinators in regrade receipts.
+- Scope cache keys to per-variant/scenario/judge model pricing and behavioral variant fields (so adding unrelated `[model_pricing]` entries or promoting a candidate to baseline reuses cached episodes), add bounded retries on transient upstream LLM timeouts/connection errors across OpenAI Chat, OpenAI Responses, and Anthropic Messages (skipped when hosted settlement requires strict single-attempt accounting), write partial `step-replay` reports on upstream errors and align truncated-reply exit codes with summary output, and clarify the `--plan` `spend unknown` message.
+
+### Fixes
+
+- Add TTY-aware semantic ANSI terminal colors to `rsim run`, `rsim fork`, `rsim diff`, and the pre-run `plan:` notice (respecting `NO_COLOR`, `CLICOLOR`, `CLICOLOR_FORCE`, and `TERM=dumb`, while keeping piped and `--json` output plain text).
+- Fix `rsim diagnose` suggesting `tool_surface.exclude` instead of `tool_surface.hide_tools`, clarify `--turn` behavior in `fork --help` and `diagnose --help`, fix misleading single-variant and regressed `release decision: not requested` text and exit-code docs, allow prose before/after JSON in `llm_rubric` judge replies, and include `turn` on `tool_calls[]` entries in `episodes.jsonl`.
+- Stop `rsim diff` planning advice from recommending hundreds of sources after a loss below the decision threshold (such as a one-trial loss under default `diff` or past `--margin`), and partition `rsim proxy` captures by message-prefix continuity and tool-surface/system-prompt compatibility so repeated trials become distinct trace seeds and auxiliary no-tools calls do not overwrite a tool-using conversation's final output.
+
 ## 0.8.0
 
 - `rsim calibrate --suite fast|extended` runs a statistical validation suite against the production decision paths: exact enumeration of small designs, seeded Monte Carlo over 14 populations, negative controls that known-invalid procedures must fail, and usefulness checks that an always-abstaining rule fails. `--out DIR` writes `validation.json` (`rsim-statistical-validation/v1`) and `validation.md` with power, error and coverage tables. Exit 0 when every gating check passes, 1 otherwise. Without `--suite` the command and its JSON are unchanged, except as noted next. See [docs/statistical-validation.md](https://github.com/runtypelabs/rsim/blob/main/docs/statistical-validation.md).
