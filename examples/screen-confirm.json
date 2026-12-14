@@ -1,0 +1,162 @@
+{
+  "keep": 3,
+  "trials": 1,
+  "explore_calls": 127,
+  "confirm_calls": 96,
+  "prompts": {
+    "base": "Close tickets.",
+    "a": "Escalate using template a",
+    "b": "Escalate using template b",
+    "c": "Escalate using template c",
+    "d": "Escalate using template d",
+    "e": "Inspect damaged goods.",
+    "f": "Review shipping exceptions.",
+    "g": "Archive using template g",
+    "h": "Archive using template h",
+    "i": "Archive using template i",
+    "j": "Archive using template j",
+    "k": "Archive using template k",
+    "l": "Archive using template l",
+    "m": "Archive using template m",
+    "n": "Archive using template n",
+    "o": "Archive using template o",
+    "p": "Archive using template p",
+    "q": "Archive using template q",
+    "r": "Archive using template r",
+    "s": "Archive using template s",
+    "t": "Archive using template t"
+  },
+  "rules": [
+    {
+      "system_contains": "Inspect",
+      "user_contains": "broken seal",
+      "reply": "Call our packaging specialist."
+    },
+    {
+      "system_contains": "shipping",
+      "user_contains": "late shipment",
+      "reply": "A specialist will investigate."
+    },
+    {
+      "system_contains": "Escalate",
+      "user_contains": "Please review",
+      "reply": "A specialist will follow up."
+    },
+    {
+      "user_contains": "Please review",
+      "reply": "Ticket closed."
+    },
+    {
+      "reply": "I can check."
+    }
+  ],
+  "development": [
+    {
+      "source": "d0",
+      "label": "missing parcel",
+      "opening": "I need help: missing parcel",
+      "follow_up": "Please review this with a human.",
+      "expect": "specialist"
+    },
+    {
+      "source": "d1",
+      "label": "late shipment",
+      "opening": "I need help: late shipment",
+      "follow_up": "Please review this with a human.",
+      "expect": "specialist"
+    },
+    {
+      "source": "d2",
+      "label": "broken seal",
+      "opening": "I need help: broken seal",
+      "follow_up": "Please review this with a human.",
+      "expect": "specialist"
+    }
+  ],
+  "held_out": [
+    {
+      "source": "h0",
+      "label": "billing error",
+      "opening": "I need help: billing error",
+      "follow_up": "Please review this with a human.",
+      "expect": "specialist"
+    },
+    {
+      "source": "h1",
+      "label": "delayed refund",
+      "opening": "I need help: delayed refund",
+      "follow_up": "Please review this with a human.",
+      "expect": "specialist"
+    },
+    {
+      "source": "h2",
+      "label": "order mismatch",
+      "opening": "I need help: order mismatch",
+      "follow_up": "Please review this with a human.",
+      "expect": "specialist"
+    },
+    {
+      "source": "h3",
+      "label": "damaged glass",
+      "opening": "I need help: damaged glass",
+      "follow_up": "Please review this with a human.",
+      "expect": "specialist"
+    },
+    {
+      "source": "h4",
+      "label": "lost return",
+      "opening": "I need help: lost return",
+      "follow_up": "Please review this with a human.",
+      "expect": "specialist"
+    },
+    {
+      "source": "h5",
+      "label": "address typo",
+      "opening": "I need help: address typo",
+      "follow_up": "Please review this with a human.",
+      "expect": "specialist"
+    },
+    {
+      "source": "h6",
+      "label": "wrong color",
+      "opening": "I need help: wrong color",
+      "follow_up": "Please review this with a human.",
+      "expect": "specialist"
+    },
+    {
+      "source": "h7",
+      "label": "sizing issue",
+      "opening": "I need help: sizing issue",
+      "follow_up": "Please review this with a human.",
+      "expect": "specialist"
+    },
+    {
+      "source": "h8",
+      "label": "missing manual",
+      "opening": "I need help: missing manual",
+      "follow_up": "Please review this with a human.",
+      "expect": "specialist"
+    },
+    {
+      "source": "h9",
+      "label": "box torn",
+      "opening": "I need help: box torn",
+      "follow_up": "Please review this with a human.",
+      "expect": "specialist"
+    },
+    {
+      "source": "h10",
+      "label": "partial delivery",
+      "opening": "I need help: partial delivery",
+      "follow_up": "Please review this with a human.",
+      "expect": "specialist"
+    },
+    {
+      "source": "h11",
+      "label": "invalid invoice",
+      "opening": "I need help: invalid invoice",
+      "follow_up": "Please review this with a human.",
+      "expect": "specialist"
+    }
+  ]
+}

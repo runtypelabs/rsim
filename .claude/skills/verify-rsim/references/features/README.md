@@ -40,6 +40,15 @@ only `substring` as a new critical failure. Compare the [release table](../../..
 with each generated spec, `run.json.log` and `report.json`. The 20 missing
 pairs are ungraded on both arms. These mocks do not establish model quality.
 
+`lessons` also checks [screening and confirmation](../../../../../docs/cost-optimization.md#screen-20-prompts-confirm-three).
+Inspect `screen-confirm/attempt-*/result.json`: finalists a/b/c, 126 screen calls,
+one incremental fork call, 96 confirmation calls and `approved`. Check 48 fresh
+end-to-end episodes in `confirm/report.json`. Each lesson starts with its own
+`history.path`, `existed: false`, zero prior claims and no prior confirmations.
+Run `python3 -B -m unittest discover
+-s scripts -p screen_confirm_test.py` after the build for the exposure race,
+family threshold, refusal and partial-work controls. Each test uses isolated history.
+
 The statistical decisions have their own offline suite, described in
 [docs/statistical-validation.md](../../../../../docs/statistical-validation.md).
 `all` checks that `rsim calibrate --help` offers `--suite` and `--out`. Run
