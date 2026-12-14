@@ -1,0 +1,23 @@
+{
+  "name": "rsim-cli-sim",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Browser wterm terminal simulator and PR visual preview harness for the rsim CLI.",
+  "scripts": {
+    "build": "node ./cli.mjs build",
+    "doctor": "node ./cli.mjs doctor",
+    "scenarios": "node ./cli.mjs scenarios",
+    "serve": "node ./cli.mjs serve",
+    "drive": "node ./cli.mjs drive",
+    "publish-evidence": "node ./cli.mjs publish-evidence",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "devDependencies": {
+    "@wterm/dom": "^0.6.1",
+    "playwright-core": "^1.64.1"
+  }
+}

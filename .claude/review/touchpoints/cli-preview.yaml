@@ -1,0 +1,24 @@
+name: cli-preview
+triggers:
+  paths:
+    - crates/rsim-cli/src/
+    - scripts/cli-sim/
+    - .claude/skills/verify-rsim-cli/
+checks:
+  - id: cli-preview-map-tracks-terminal-output
+    gate: review
+    class: sibling-file-lockstep
+    expect: >
+      Changes to rsim CLI terminal formatting, tables, flags, exit codes, plan/diff/diagnose
+      summaries, or --json output must keep .claude/skills/verify-rsim-cli/references/features/
+      and scripts/cli-sim/ assertions in step, and attach before/after CLI preview evidence
+      (or explain which scenarios were skipped).
+    siblings:
+      - .claude/skills/verify-rsim-cli/SKILL.md
+      - .claude/skills/verify-rsim-cli/references/features/README.md
+      - scripts/cli-sim/pure.mjs
+      - scripts/cli-sim/drive.mjs
+    miss: >
+      CLI terminal screens, wrapping, exit codes, or piped JSON contracts drift from the
+      verify-rsim-cli feature map and wterm simulator driver, leaving visual regressions
+      unpreviewed on PRs.
