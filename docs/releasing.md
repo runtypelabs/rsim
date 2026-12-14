@@ -4,9 +4,9 @@ The [Release version bumps workflow](../.github/workflows/auto-release.yml)
 detects a stable workspace version bump when a PR lands on protected `main`.
 It waits for the merged commit's own main CI, creates `vX.Y.Z` at that exact
 commit, and dispatches [Release](../.github/workflows/release.yml). This
-publishes the GitHub Release and staged, then production, installer. GitHub
-Packages and the downstream runner notification are off by default on this
-path. Public npm still requires an exact version opt-in. The automation uses
+publishes the GitHub Release and the staging installer, then the production
+installer and public npm packages in parallel. GitHub Packages and the
+downstream runner notification are off by default on this path. The automation uses
 the job’s `GITHUB_TOKEN`, then
 [explicitly dispatches](https://docs.github.com/en/actions/concepts/security/github_token#when-github_token-triggers-workflow-runs)
 Release because a token-created tag does not trigger a push workflow.
@@ -97,9 +97,19 @@ runs of this detector never wait for CI, create a tag, or dispatch a release.
   for **each** package: GitHub Actions, `runtypelabs/rsim`, `release.yml`,
   environment `npm-production`, direct `npm publish` allowed. Require approval
   for that GitHub environment. Do not add an npm token to the repository.
-- [ ] Only after the repository is public, set the **repository variable**
-  `RSIM_NPMJS_VERSION` to the exact intended version **without** the leading
-  `v`. Leave it unset to skip public npm without disabling the other channels.
+  A maintainer sets it up once, confirming with 2FA:
+
+  ```sh
+  for target in '' -aarch64-apple-darwin -x86_64-apple-darwin -aarch64-unknown-linux-musl \
+    -x86_64-unknown-linux-musl -x86_64-pc-windows-msvc; do
+    npx npm@latest trust github "@runtypelabs/rsim$target" --repo runtypelabs/rsim \
+      --file release.yml --env npm-production --allow-publish --yes
+  done
+  ```
+
+  Check a package with `npx npm@latest trust list @runtypelabs/rsim`. Once this
+  is set up, every stable release publishes to public npm, even while the
+  repository is private. npm adds provenance only when the repository is public.
 
 ### Activate automatic releases once
 
@@ -128,7 +138,7 @@ existing tags to be moved. Enabling Release does not publish a prior version.
   retry **only the failed job** with the original artifacts. Existing public npm
   versions are skipped only if their SHA-512 matches. Stop on a mismatch.
 - [ ] Check a clean anonymous install with `npx --yes @runtypelabs/rsim@latest --version`
-  and rerun the quickstart. Remove the version variable. Announce only once
+  and rerun the quickstart. Announce only once
   the documented installers agree. For a bad release, publish a higher fixed
   version; the installer will not move backwards.
 
