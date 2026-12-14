@@ -502,9 +502,14 @@ cargo install --locked --path crates/rsim-cli
 rsim --version
 ```
 
-### Prebuilt npm package (GitHub Packages)
+### npm package
 
-The Node.js launcher (`@runtypelabs/rsim`, Node.js 20+) is available to authenticated GitHub Packages users. Use the native installers above for a token-free install. The launcher uses optional dependencies to select the native binary, or `RSIM_BINARY` to run a local build.
+```sh
+npm install --global @runtypelabs/rsim
+rsim --version
+```
+
+The Node.js launcher ([`@runtypelabs/rsim`](https://www.npmjs.com/package/@runtypelabs/rsim), Node.js 20+) is on the public npm registry and needs no token. It uses optional dependencies to select the native binary for macOS (`arm64`, `x64`), Linux (`arm64`, `x64`) or Windows (`x64`), so keep optional dependencies enabled. Set `RSIM_BINARY` to run a local build instead.
 
 ### Agent skill (`npx skills`)
 

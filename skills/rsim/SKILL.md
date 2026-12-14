@@ -23,6 +23,11 @@ Check whether `rsim` is already available before running commands (`command -v r
   export PATH="$HOME/.local/bin:$PATH"   # skip if ~/.local/bin is already on PATH
   rsim --version
   ```
+- **npm (Node.js 20+, any supported platform, no token needed):**
+  ```sh
+  npm install --global @runtypelabs/rsim
+  rsim --version
+  ```
 - **Windows x64:** download `rsim-x86_64-pc-windows-msvc.exe` from [GitHub Releases](https://github.com/runtypelabs/rsim/releases/latest), verify it against `SHA256SUMS`, and rename it to `rsim.exe` on `PATH`.
 - **Build from source (rustup-managed Rust toolchain pinned in `rust-toolchain.toml`):**
   ```sh

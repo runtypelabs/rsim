@@ -8,7 +8,7 @@
 
 ## 0.7.0
 
-- First release built from the clean rsim repository. Release binaries and installers include MIT and third-party Rust dependency notices.
+- Release binaries and installers include MIT and third-party Rust dependency notices.
 - The paired pass-rate interval now covers the equal-source mean (`interval.method: "source-mean-bound/v1"`). It uses Hoeffding and product bounds over independent sources instead of the bootstrap and the 500-pair switch. `observed.source_mean` weights each source once; `difference` and `paired_delta` stay pair-weighted. `detectable_difference` gives the half-width, `trial_floor` its floor. JSON endpoints retain full precision.
 - Below two sources or on adaptive, budget-stopped, unknown or inconsistent designs, new comparisons omit `interval`, set `ci_low`, `ci_high` and `paired.cluster_ci_*` to null and use −1/+1 for `bound_low`/`bound_high`. Old intervals are not read as confidence intervals. `BETTER`/`WORSE` follow the new direction range or the no-margin source sign test, so labels and label-only regression exits can change.
 - `source-rule/v1` remains the only approver. The interval neither approves nor vetoes, including when results are missing. See README for assumptions and limits.
