@@ -2,7 +2,6 @@ import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { chromium } from 'playwright-core'
 import { SCENARIOS, applyControl, evaluateScenario } from './pure.mjs'
 import { startSimServer } from './sim-server.mjs'
 
@@ -34,12 +33,18 @@ function toMp4(webmPath) {
   return mp4Path
 }
 
-function buildIsolatedEnv(scratchDir) {
+export function buildIsolatedEnv(scratchDir) {
   const home = path.join(scratchDir, 'home')
+  const temp = path.join(scratchDir, 'tmp')
   mkdirSync(home, { recursive: true })
+  mkdirSync(temp, { recursive: true })
   return {
     ...process.env,
     HOME: home,
+    TMPDIR: temp,
+    XDG_CACHE_HOME: path.join(home, '.cache'),
+    XDG_CONFIG_HOME: path.join(home, '.config'),
+    RSIM_PRICING_CACHE_PATH: path.join(home, '.cache', 'pricing.json'),
     TERM: 'xterm-256color',
     COLORTERM: 'truecolor',
     RSIM_OFFLINE: '1',
@@ -210,6 +215,7 @@ async function runHeadlessScenario(options, scenarioId) {
 }
 
 async function runPtyScenario(options, scenarioId, files) {
+  const { chromium } = await import('playwright-core')
   const def = SCENARIOS[scenarioId]
   const fixture = prepareScenarioFixture({
     repoRoot: options.repoRoot,

@@ -388,12 +388,17 @@ function isAllowedOrigin(req, expectedOrigin) {
 }
 
 /** Serves the browser `@wterm/dom` CLI simulator backed by a live Python PTY process. */
-export async function startSimServer(options) {
-  const assets = resolveWtermAssets()
+export async function startSimServer(
+  options,
+  { assets = resolveWtermAssets(), createPty = (spawnOpts) => new PtyProcess(spawnOpts) } = {}
+) {
   const clients = new Set()
   let currentCols = options.cols
   let currentRows = options.rows
   let pty = null
+  let pendingRestart = null
+  let pendingClose = null
+  let closing = false
   const replayChunks = []
 
   const broadcast = (payload) => {
@@ -406,7 +411,7 @@ export async function startSimServer(options) {
   const spawnPty = () => {
     replayChunks.length = 0
     const spawnOpts = options.ptyFactory({ cols: currentCols, rows: currentRows })
-    const next = new PtyProcess(spawnOpts)
+    const next = createPty(spawnOpts)
     pty = next
     next.on('data', (chunk) => {
       if (pty !== next) return
@@ -419,16 +424,43 @@ export async function startSimServer(options) {
     })
   }
 
-  if (options.spawnImmediately) spawnPty()
+  const restart = () => {
+    if (closing) return Promise.resolve(false)
+    if (!pendingRestart) {
+      pendingRestart = (async () => {
+        if (pty) {
+          await pty.kill()
+          pty = null
+        }
+        if (closing) return false
+        broadcast({ type: 'reset' })
+        spawnPty()
+        return true
+      })().finally(() => {
+        pendingRestart = null
+      })
+    }
+    return pendingRestart
+  }
 
   let expectedOrigin = ''
+  const allowedHosts = new Set()
 
   const server = createServer(async (req, res) => {
     try {
-      const parsed = new URL(req.url ?? '/', 'http://127.0.0.1')
+      const hosts = req.headersDistinct.host
+      if (hosts?.length !== 1 || !allowedHosts.has(hosts[0])) {
+        res.writeHead(403, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'forbidden_host' }))
+        return
+      }
+      if (closing) {
+        res.writeHead(503).end('simulator is closing')
+        return
+      }
+      const parsed = new URL(req.url ?? '/', expectedOrigin)
       const pathname = parsed.pathname
 
-      if (req.method === 'POST' && !isAllowedOrigin(req, expectedOrigin)) {
+      if (parsed.origin !== expectedOrigin || !isAllowedOrigin(req, expectedOrigin)) {
         res.writeHead(403, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'forbidden_origin' }))
         return
       }
@@ -480,6 +512,9 @@ export async function startSimServer(options) {
         })
         res.write(': connected\n\n')
         clients.add(res)
+        res.once('close', () => {
+          clients.delete(res)
+        })
         if (!pty) {
           spawnPty()
         } else {
@@ -490,9 +525,6 @@ export async function startSimServer(options) {
             res.write(`data: ${JSON.stringify({ type: 'exit', code: pty.code ?? 0 })}\n\n`)
           }
         }
-        req.on('close', () => {
-          clients.delete(res)
-        })
         return
       }
 
@@ -519,12 +551,10 @@ export async function startSimServer(options) {
       }
 
       if (req.method === 'POST' && pathname === '/api/restart') {
-        const previous = pty
-        pty = null
-        if (previous) await previous.kill()
-        broadcast({ type: 'reset' })
-        spawnPty()
-        res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: true }))
+        const ok = await restart()
+        if (!res.destroyed) {
+          res.writeHead(ok ? 200 : 503, { 'content-type': 'application/json' }).end(JSON.stringify({ ok }))
+        }
         return
       }
 
@@ -543,44 +573,73 @@ export async function startSimServer(options) {
       res.writeHead(404).end('not found')
     } catch (error) {
       const status = error instanceof SyntaxError ? 400 : 500
+      if (res.destroyed) return
       if (!res.headersSent) {
         res
           .writeHead(status, { 'content-type': 'application/json' })
           .end(JSON.stringify({ error: error instanceof Error ? error.message : String(error) }))
+      } else {
+        res.destroy()
       }
     }
   })
 
-  await new Promise((resolve, reject) => {
-    server.once('error', reject)
-    server.listen(options.port ?? 0, '127.0.0.1', () => {
-      server.off('error', reject)
-      resolve()
-    })
-  })
-  const port = server.address().port
-  expectedOrigin = `http://127.0.0.1:${port}`
-
-  return {
-    url: `http://127.0.0.1:${port}`,
-    port,
-    getTranscript: () => pty?.transcript ?? '',
-    getExitCode: () => pty?.code ?? null,
-    hasExited: () => pty?.hasExited ?? false,
-    restart() {
-      const previous = pty
-      pty = null
-      if (previous) void previous.kill()
-      broadcast({ type: 'reset' })
-      spawnPty()
-    },
-    async close() {
+  const close = () => {
+    if (!pendingClose) {
+      closing = true
       for (const res of clients) {
         if (!res.writableEnded) res.end()
       }
       clients.clear()
-      if (pty) await pty.kill()
-      await new Promise((resolve) => server.close(() => resolve()))
-    },
+      const serverClosed = new Promise((resolve) => server.close(() => resolve()))
+      server.closeAllConnections()
+      pendingClose = (async () => {
+        try {
+          await pendingRestart?.catch(() => {})
+          if (pty) {
+            await pty.kill()
+            pty = null
+          }
+        } finally {
+          await serverClosed
+        }
+      })()
+    }
+    return pendingClose
+  }
+
+  let url
+  let port
+  await new Promise((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(options.port ?? 0, '127.0.0.1', () => {
+      server.off('error', reject)
+      const address = server.address()
+      port = address.port
+      const authority = `${address.address}:${port}`
+      url = `http://${authority}`
+      const boundUrl = new URL(url)
+      expectedOrigin = boundUrl.origin
+      allowedHosts.add(authority).add(boundUrl.host)
+      resolve()
+    })
+  })
+  if (options.spawnImmediately) {
+    try {
+      spawnPty()
+    } catch (error) {
+      await close()
+      throw error
+    }
+  }
+
+  return {
+    url,
+    port,
+    getTranscript: () => pty?.transcript ?? '',
+    getExitCode: () => pty?.code ?? null,
+    hasExited: () => pty?.hasExited ?? false,
+    restart,
+    close,
   }
 }

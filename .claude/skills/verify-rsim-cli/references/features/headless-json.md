@@ -22,7 +22,7 @@ Unlike PTY scenarios, `headless-json` spawns `rsim` with `stdio: ['ignore', 'pip
 Expected assertions:
 - `exit-code`: exits `0`.
 - `clean-json`: zero ANSI escape sequences (`ESC[` / `ESC]`) on stdout or stderr, and stdout parses as valid JSON with `spec_name: "rsim-showcase"`, `completed_episodes: 4`, and 2 variants.
-- `artifacts-match-stdout`: persisted `report.json` in scratch `--out-dir` has the same `run_id` and `completed_episodes` as stdout.
+- `artifacts-match-stdout`: the full parsed `report.json` in scratch `--out-dir` matches the parsed stdout report. Formatting and object key order do not have to match.
 
 Known-bad control:
 - `--control ansi-in-json` -> must exit `1` failing `clean-json`.

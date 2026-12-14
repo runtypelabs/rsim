@@ -11,7 +11,7 @@
     "serve": "node ./cli.mjs serve",
     "drive": "node ./cli.mjs drive",
     "publish-evidence": "node ./cli.mjs publish-evidence",
-    "test": "node --test ./pure.test.mjs"
+    "test": "node --test"
   },
   "engines": {
     "node": ">=22.12.0"

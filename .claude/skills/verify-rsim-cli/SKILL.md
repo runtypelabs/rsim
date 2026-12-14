@@ -24,7 +24,7 @@ node scripts/cli-sim/cli.mjs build
 
 `build` puts `~/.cargo/bin` ahead of any other `cargo` on `PATH` so `rust-toolchain.toml` is honoured, runs `cargo build --locked`, stamps `target/.cli-sim-build-stamp`, and runs `doctor`. Ready when `doctor` exits `0` with `outcome: "ready"`.
 
-To inspect a mapped scenario or any arbitrary `rsim` command interactively in your own browser (watch output, click **Restart**, inspect wrapping):
+To inspect a mapped scenario or a custom `rsim` command interactively in your own browser (watch output, click **Restart**, inspect wrapping):
 
 ```sh
 node scripts/cli-sim/cli.mjs serve --scenario showcase-run
@@ -32,6 +32,8 @@ node scripts/cli-sim/cli.mjs serve --args "run examples/showcase.toml --plan --p
 ```
 
 Open the `http://127.0.0.1:<port>` URL printed by `serve`. Stop with `Ctrl-C`; it terminates the PTY process group, closes the HTTP server, and deletes its scratch workspace.
+
+Custom previews resolve relative inputs from the repository root and keep CLI-generated outputs in disposable storage. They disable run and regrade caching and reject explicit `--out`, `--out-dir`, and `--spec-out` overrides. Live proxying is not supported in previews. Run `rsim` directly when you intend to save or overwrite an output. Use only trusted custom specs and packs; the preview does not sandbox their hooks or targets.
 
 ## Doctor
 
@@ -113,7 +115,7 @@ Proof standards: every claim is backed by rendered screen text (`term.readText()
 ## Helpers
 
 - `node scripts/cli-sim/cli.mjs --help` — full CLI reference (`build`, `doctor`, `scenarios`, `serve`, `drive`, `publish-evidence`).
-- `node --test scripts/cli-sim/pure.test.mjs` — offline unit tests (zero npm dependencies required) covering all scenarios, known-bad controls, ANSI checks, verification blocks, and PR comment generation.
+- `npm --prefix scripts/cli-sim test` — offline tests covering scenario assertions, known-bad controls, ANSI checks, verification blocks, PR comment generation, and preview isolation.
 
 ## Gotchas
 

@@ -18,7 +18,7 @@ Start with [Launch and Doctor](../../SKILL.md#launch) first. Every scenario belo
 - Run one scenario: `node scripts/cli-sim/cli.mjs drive showcase-run --video --out target/verify-rsim-cli/preview`
 - Run all scenarios: `node scripts/cli-sim/cli.mjs drive all --video --out target/verify-rsim-cli/preview --block`
 - Preview live in a browser: `node scripts/cli-sim/cli.mjs serve --scenario showcase-run`
-- Preview any custom subcommand live: `node scripts/cli-sim/cli.mjs serve --args "help"`
+- Preview a custom subcommand with disposable output: `node scripts/cli-sim/cli.mjs serve --args "help"`
 
 ## Proof standards
 

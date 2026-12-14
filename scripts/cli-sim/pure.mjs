@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util'
 import { FULL_SHA, renderVerificationBlock } from './verification-block.mjs'
 
 export const GH_ATTACH_MAX_FILES = 20
@@ -364,16 +365,13 @@ export function evaluateScenario(obs) {
           : `Invalid or incomplete RunReport JSON${parseError ? `: ${parseError}` : ''}`,
     })
     const disk = sideEffects.reportJson
-    const matchesDisk =
-      Boolean(parsed && disk) &&
-      parsed.run_id === disk.run_id &&
-      parsed.completed_episodes === disk.completed_episodes
+    const matchesDisk = Boolean(parsed && disk) && isDeepStrictEqual(parsed, disk)
     checks.push({
       id: 'artifacts-match-stdout',
       ok: matchesDisk,
       detail: matchesDisk
-        ? 'Persisted report.json matches piped JSON run_id and completed_episodes'
-        : 'Persisted report.json missing or mismatched with stdout JSON',
+        ? 'Persisted report.json matches the full piped JSON report'
+        : 'Persisted report.json is missing or differs from the piped JSON report',
     })
   }
 

@@ -121,12 +121,16 @@ function validObservation(scenario) {
       stepErrors: [],
     }
   }
-  const json = JSON.stringify({
+  const report = {
     spec_name: 'rsim-showcase',
     run_id: 'run_1234567890',
     completed_episodes: 4,
-    variants: [{ variant_id: 'baseline' }, { variant_id: 'policy_checked' }],
-  })
+    variants: [
+      { variant_id: 'baseline', total_cost_usd: 0.0121 },
+      { variant_id: 'policy_checked', total_cost_usd: 0.0158 },
+    ],
+  }
+  const json = JSON.stringify(report)
   return {
     scenario: 'headless-json',
     mode: 'headless',
@@ -134,9 +138,7 @@ function validObservation(scenario) {
     screenText: json,
     rawTranscript: json,
     stderr: '',
-    sideEffects: {
-      reportJson: { spec_name: 'rsim-showcase', run_id: 'run_1234567890', completed_episodes: 4 },
-    },
+    sideEffects: { reportJson: report },
     stepErrors: [],
   }
 }
@@ -149,6 +151,29 @@ test('every mapped scenario passes on valid observations', () => {
       `Expected ${scenario} to pass, failed: ${checks.filter((c) => !c.ok).map((c) => `${c.id}: ${c.detail}`).join('; ')}`
     )
   }
+})
+
+test('headless report agreement rejects differing nested fields and array order', () => {
+  const modified = validObservation('headless-json')
+  modified.sideEffects.reportJson.variants[0].total_cost_usd = 0.05
+
+  const reordered = validObservation('headless-json')
+  reordered.sideEffects.reportJson.variants.reverse()
+
+  for (const obs of [modified, reordered]) {
+    const checks = evaluateScenario(obs)
+    assert.equal(checks.find(({ id }) => id === 'clean-json').ok, true)
+    assert.equal(checks.find(({ id }) => id === 'artifacts-match-stdout').ok, false)
+  }
+})
+
+test('headless report agreement ignores JSON whitespace and object key order', () => {
+  const obs = validObservation('headless-json')
+  const report = obs.sideEffects.reportJson
+  obs.rawTranscript = JSON.stringify(Object.fromEntries(Object.entries(report).reverse()), null, 2) + '\n'
+  report.variants[0] = Object.fromEntries(Object.entries(report.variants[0]).reverse())
+
+  assert.equal(evaluateScenario(obs).find(({ id }) => id === 'artifacts-match-stdout').ok, true)
 })
 
 test('every known-bad control fails its targeted assertion', () => {

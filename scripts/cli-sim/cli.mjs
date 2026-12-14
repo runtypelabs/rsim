@@ -6,7 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { cleanupActiveDrives, driveScenarios, prepareScenarioFixture } from './drive.mjs'
+import { buildIsolatedEnv, cleanupActiveDrives, driveScenarios, prepareScenarioFixture } from './drive.mjs'
 import { evidenceRefName, uploadEvidenceToRef } from './evidence-ref.mjs'
 import {
   CONTROLS,
@@ -36,6 +36,7 @@ Commands:
   scenarios                                   List built-in scenarios and known-bad controls.
   serve [--scenario ID | --args "..."] [--port N] [--cols N] [--rows N] [--binary PATH]
                                               Start the interactive wterm browser simulator to inspect or interact live.
+                                              Custom previews manage their own outputs; live proxying is not supported.
   drive <scenario|all|a,b> [options]          Drive scenarios headlessly in Chromium + wterm and write evidence.
   publish-evidence DIR [options]              Post before/after PNGs, MP4s, and verification block to a PR.
 
@@ -241,12 +242,15 @@ function runDoctor(binaryPath = DEFAULT_BINARY) {
     ['-e', "import('playwright-core').then(({chromium}) => console.log(chromium.executablePath()))"],
     { cwd: HERE, encoding: 'utf8' }
   )
-  const chromiumPath = pw.stdout.trim()
+  const chromiumPath = pw.stdout?.trim() ?? ''
+  const playwrightLoaded = pw.status === 0
   add(
     'playwright-chromium',
-    pw.status === 0 && Boolean(chromiumPath) && existsSync(chromiumPath),
-    chromiumPath || 'Chromium executable not found',
-    'Run ./scripts/cli-sim/node_modules/.bin/playwright-core install chromium'
+    playwrightLoaded && Boolean(chromiumPath) && existsSync(chromiumPath),
+    playwrightLoaded ? chromiumPath || 'Chromium executable not found' : 'playwright-core could not load',
+    playwrightLoaded
+      ? 'Run ./scripts/cli-sim/node_modules/.bin/playwright-core install chromium'
+      : 'Run npm --prefix scripts/cli-sim ci'
   )
 
   const ffmpeg = spawnSync('ffmpeg', ['-version'], { encoding: 'utf8' })
@@ -342,6 +346,43 @@ function splitSimpleArgs(raw) {
   if (quote) fail(`Unclosed quote in --args "${raw}"`, 'Close the quote or pass a --scenario ID')
   if (current) args.push(current)
   return args
+}
+
+const CUSTOM_PREVIEW_COMMANDS = new Set([
+  'calibrate', 'diagnose', 'diff', 'fork', 'guards', 'help', 'import', 'regrade', 'report', 'run', 'step-replay',
+  '--help', '-h', '--version', '-V',
+])
+
+const CUSTOM_DEFAULT_OUTPUTS = {
+  import: ['--out', 'seeds.jsonl'],
+  report: ['--out', 'report.html'],
+  run: ['--out-dir', 'out'],
+}
+
+function prepareCustomPreview(args) {
+  const [command, ...options] = args
+  if (!CUSTOM_PREVIEW_COMMANDS.has(command)) {
+    throw new Error(`Custom previews do not support ${JSON.stringify(command ?? '(empty command)')}; run rsim directly instead`)
+  }
+  const hasOutput = options.some((arg) => /^(--out|--out-dir|--spec-out)(=|$)/.test(arg))
+  if (hasOutput) {
+    throw new Error('Custom previews manage their own outputs; omit --out, --out-dir, and --spec-out or run rsim directly')
+  }
+
+  const scratchDir = mkdtempSync(path.join(os.tmpdir(), 'rsim-cli-serve-'))
+  const cleanup = () => rmSync(scratchDir, { recursive: true, force: true })
+  try {
+    const managedArgs = []
+    const output = CUSTOM_DEFAULT_OUTPUTS[command]
+    if (output) managedArgs.push(output[0], path.join(scratchDir, output[1]))
+    const endOfOptions = options.indexOf('--')
+    const flags = endOfOptions < 0 ? options : options.slice(0, endOfOptions)
+    if ((command === 'run' || command === 'regrade') && !flags.includes('--no-cache')) managedArgs.push('--no-cache')
+    return { cliArgs: [command, ...managedArgs, ...options], env: buildIsolatedEnv(scratchDir), cleanup }
+  } catch (error) {
+    cleanup()
+    throw error
+  }
 }
 
 async function main() {
@@ -441,29 +482,17 @@ async function main() {
     let ptyFactory
 
     if (values.args) {
-      const customArgs = splitSimpleArgs(values.args)
+      fixture = prepareCustomPreview(splitSimpleArgs(values.args))
       cols = values.cols ? Number(values.cols) : 120
       rows = values.rows ? Number(values.rows) : 32
       title = 'rsim — custom preview'
       badge = 'live · custom'
       commandLine = `rsim ${values.args}`
-      const scratchDir = mkdtempSync(path.join(os.tmpdir(), 'rsim-cli-serve-'))
-      const home = path.join(scratchDir, 'home')
-      mkdirSync(home, { recursive: true })
-      const env = {
-        ...process.env,
-        HOME: home,
-        TERM: 'xterm-256color',
-        COLORTERM: 'truecolor',
-        RSIM_OFFLINE: '1',
-        RSIM_PRICING_SOURCE: 'none',
-      }
-      fixture = { cleanup: () => rmSync(scratchDir, { recursive: true, force: true }) }
       ptyFactory = (size) => ({
         command: binaryPath,
-        args: customArgs,
+        args: fixture.cliArgs,
         cwd: REPO_ROOT,
-        env,
+        env: fixture.env,
         cols: size.cols,
         rows: size.rows,
       })
