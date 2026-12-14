@@ -53,6 +53,8 @@ if git diff --cached --quiet; then
 fi
 git diff --cached --check
 
+body=$(python3 "$(dirname "${BASH_SOURCE[0]}")/rsim_version_packages.py" --pr-body "$version")
+
 if [[ -n "$previous" && "$(git rev-parse "$previous^")" == "$base" && "$(git rev-parse "$previous^{tree}")" == "$(git write-tree)" ]]; then
   echo "Version Packages for $version is already up to date."
 else
@@ -67,17 +69,11 @@ else
 fi
 
 if [[ -n "$number" ]]; then
+  if [[ "$(jq -r '.[0].body' <<< "$prs")" != "$body" ]]; then
+    gh api --method PATCH "repos/$repo/pulls/$number" --silent -f "body=$body"
+  fi
   echo "Updated or retained Version Packages PR #$number."
   exit 0
 fi
 
-gh pr create --repo "$repo" --base main --head "$branch" --title 'Version Packages' --body "$(cat <<'MARKDOWN'
-<!-- rsim-version-packages -->
-
-This PR bumps the Cargo workspace version, updates workspace lockfile entries, and rolls pending changesets into the changelog. It refreshes as changes merge to main.
-
-Review the proposed version and changelog before merging. Merging a stable version bump hands off to the Release version bumps workflow; this PR generator never tags or publishes.
-
-To change the contents, update notes in `.changeset/` on main rather than editing this generated branch.
-MARKDOWN
-)"
+gh pr create --repo "$repo" --base main --head "$branch" --title 'Version Packages' --body "$body"

@@ -13,6 +13,7 @@ SECTIONS = {"major": "Breaking changes", "minor": "Features", "patch": "Fixes"}
 VERSION = re.compile(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)")
 VERSION_LINE = re.compile(r"""(?m)^([ \t]*version[ \t]*=[ \t]*)(["'])([^"'\n]+)\2([ \t]*(?:#.*)?)$""")
 FRONTMATTER = re.compile(r"\A---[ \t]*\nrsim:[ \t]*(patch|minor|major)[ \t]*\n---[ \t]*\n")
+CHANGELOG_HEADING = re.compile(r"(?m)^## ([^\n]+)(?:\n|$)")
 
 
 def next_version(current, levels):
@@ -99,7 +100,7 @@ def bump_lock(content, packages, before, after):
 
 
 def render_changelog(changelog, notes, version):
-    headings = list(re.finditer(r"(?m)^## ([^\n]+)(?:\n|$)", changelog))
+    headings = list(CHANGELOG_HEADING.finditer(changelog))
     if not headings or headings[0][1] != "Unreleased" or sum(h[1] == "Unreleased" for h in headings) != 1:
         raise ValueError("expected one leading ## Unreleased section in CHANGELOG.md")
     if any(h[1].split(maxsplit=1)[0] == version for h in headings):
@@ -117,6 +118,25 @@ def render_changelog(changelog, notes, version):
     release = "\n\n".join(sections)
     tail = changelog[end:]
     return changelog[:headings[0].end()] + f"\n## {version}\n\n{release}\n" + ("\n" + tail if tail else "")
+
+
+def render_pr_body(changelog, version):
+    headings = list(CHANGELOG_HEADING.finditer(changelog))
+    if not VERSION.fullmatch(version) or len(headings) < 2 or [h[1] for h in headings[:2]] != ["Unreleased", version]:
+        raise ValueError(f"expected {version} to be the proposed release in CHANGELOG.md")
+    end = headings[2].start() if len(headings) > 2 else len(changelog)
+    notes = changelog[headings[1].end():end].strip()
+    return f"""<!-- rsim-version-packages -->
+
+This PR bumps the Cargo workspace version, updates workspace lockfile entries, and rolls pending changesets into the changelog. It refreshes as changes merge to main.
+
+Review the proposed version and changelog before merging. Merging a stable version bump hands off to the Release version bumps workflow; this PR generator never tags or publishes.
+
+To change the contents, update notes in `.changeset/` on main rather than editing this generated branch.
+
+## Changelog for {version}
+
+{notes}"""
 
 
 def prepare(root, *, apply=False):
@@ -146,10 +166,15 @@ def prepare(root, *, apply=False):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--apply", action="store_true", help="write the version and consume fragments")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--apply", action="store_true", help="write the version and consume fragments")
+    mode.add_argument("--pr-body", metavar="VERSION", help="render the proposed release from the generated changelog")
     args = parser.parse_args()
     try:
-        result = prepare(Path.cwd(), apply=args.apply)
+        if args.pr_body is not None:
+            result = render_pr_body(Path("CHANGELOG.md").read_text(encoding="utf-8"), args.pr_body)
+        else:
+            result = prepare(Path.cwd(), apply=args.apply)
     except (KeyError, OSError, TypeError, ValueError) as exc:
         print(f"Version Packages: {exc}", file=sys.stderr)
         return 1

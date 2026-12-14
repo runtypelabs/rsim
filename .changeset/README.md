@@ -16,6 +16,7 @@ Add calibration scope to the run report so callers can distinguish replay and li
 - **major**: breaking CLI, spec, or report changes.
 
 Describe the change from the user's perspective. Notes may use multiple paragraphs.
+Use absolute URLs for links so they also work in the Version Packages PR description.
 Skip fragments for changes that don't need to ship, such as CI-only maintenance.
 
 The workspace has one release version, shared by the CLI, runner and generated
