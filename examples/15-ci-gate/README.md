@@ -142,7 +142,7 @@ It also:
 
 - skips with a notice when `AI_GATEWAY_API_KEY` is absent (fork pull requests get no secrets);
 - skips with a notice when the target branch has no `prompts/agent.md` yet;
-- installs `@runtypelabs/rsim@0.7.0` from the public npm registry, which needs no token;
+- installs `@runtypelabs/rsim@0.9.1` from the public npm registry, which needs no token;
 - writes the verdict and rounded cost to the job summary and uploads `report.html` and `report.json`.
 
 `gate.sh` comes from the pull request branch and runs with the API key. That is fine for same-repository
