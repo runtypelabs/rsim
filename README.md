@@ -301,6 +301,8 @@ Every `rsim run` writes a self-contained output directory (`.rsim-out/` by defau
 
 ### Fork a failed episode from turn `k`
 
+The [replay benchmark](examples/replay-benchmark/README.md) measures, on synthetic tasks with the mock model, how much a fork saves at each turn and which regressions it misses because the change took effect in a turn it kept frozen.
+
 `rsim fork` loads the saved SQLite database, conversation history, and simulated clock from a `.simpack.json` recording at a chosen turn and continues from there with a different prompt, model, user message, or set of tool rules:
 
 ```sh

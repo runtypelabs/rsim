@@ -138,6 +138,16 @@ def verify(name, report, episodes):
             require(calls[-1]["output"] == episode["final_world_tables"]["issues"] == rows, f"Wrong final issue rows: {key}")
 
 
+def verify_replay_costs(totals):
+    """Both approaches acquire the baseline once. Reusing a prefix is not a new charge."""
+    base = totals["base_acquisition"]["usd"]
+    for arm in [totals["full"], *totals["replay"]]:
+        require(arm["total_usd"] == round(base + arm["marginal_usd"], 6), "Expected one base acquisition plus new work")
+    start = totals["replay"][0]
+    require(start["fraction"] == start["retained_prefix_usd"] == 0
+            and start["marginal_usd"] == totals["full"]["marginal_usd"], "Wrong zero-prefix cost")
+
+
 def verify_layers(report):
     # Neither fixture asks for a decision: a clean exit must not read as approval.
     release = report.get("release") or {}

@@ -84,6 +84,11 @@ their checks. The offline CI job keeps the two synthetic runs and rebuilt report
 Update the [feature map](.claude/skills/verify-rsim/references/features/README.md) when
 a public command, tool interface, fixture or evidence field changes.
 
+To measure what `rsim fork` saves and which regressions it misses, run
+`scripts/replay_benchmark.py offline --json` after the build. It uses only the mock model
+and the synthetic tasks in [examples/replay-benchmark](examples/replay-benchmark/README.md);
+its [verification page](examples/replay-benchmark/VERIFY.md) lists what to check.
+
 For an optional real-model smoke test, run `scripts/control_rsim.py discover --json`.
 This queries local model catalogs without inference. Follow the
 [live verification guide](.claude/skills/verify-rsim/references/features/live.md)

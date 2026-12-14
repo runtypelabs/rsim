@@ -1,0 +1,95 @@
+{
+  "name": "replay-benchmark-multi-step-retrieval",
+  "trials": 20,
+  "concurrency": 8,
+  "wave_cache_warming": false,
+  "budget_usd": 1000.0,
+  "model_pricing": {
+    "mock-agent": {
+      "input_per_m": 1.0,
+      "output_per_m": 4.0,
+      "cache_write_per_m": 1.0,
+      "cache_read_per_m": 1.0
+    },
+    "mock-agent-small": {
+      "input_per_m": 1.0,
+      "output_per_m": 4.0,
+      "cache_write_per_m": 1.0,
+      "cache_read_per_m": 1.0
+    }
+  },
+  "llm": {
+    "kind": "mock",
+    "base_latency_ms": 0,
+    "jitter_ms": 0,
+    "rules": [
+      {"system_contains": "state both in your final answer", "user_contains": "final answer", "reply": "Final answer: 12 or 24 months depending on which policy applies; exceptions go to the Data Protection Officer."},
+      {"model_contains": "small", "user_contains": "final answer", "probability": 0.3, "reply": "Final answer: 12 or 24 months depending on which policy applies; exceptions go to the Data Protection Officer."},
+      {"user_contains": "final answer", "reply": "Final answer: 12 months for EU customers; exceptions are approved by the Data Protection Officer."},
+      {"user_contains": "double check", "reply": "Confirm the addendum's effective date with legal."},
+      {"user_contains": "backups", "reply": "Yes, backups follow the same period."},
+      {"user_contains": "How confident", "reply": "Confident: it comes from the pinned document."},
+      {"user_contains": "Save the answer", "unless_tool_called": "save_answer", "call_tool": "save_answer", "tool_args": {"text": "12 months"}},
+      {"user_contains": "Save the answer", "reply": "Saved with its source."},
+      {"user_contains": "written down", "reply": "Yes, in the exceptions register."},
+      {"user_contains": "approves exceptions", "unless_tool_called": "lookup_owner", "call_tool": "lookup_owner", "tool_args": {"topic": "retention-exceptions"}},
+      {"user_contains": "approves exceptions", "reply": "Exceptions are approved by the Data Protection Officer."},
+      {"user_contains": "Pin it", "last_tool_contains": "12 months", "unless_tool_called": "pin_source", "call_tool": "pin_source", "tool_args": {"doc_id": "D-2"}},
+      {"user_contains": "Pin it", "last_tool_contains": "24 months", "unless_tool_called": "pin_source", "call_tool": "pin_source", "tool_args": {"doc_id": "D-1"}},
+      {"user_contains": "Pin it", "reply": "Pinned as the source."},
+      {"user_contains": "most relevant", "last_tool_contains": "12 months", "reply": "Opened the EU addendum: retention is 12 months for EU customers."},
+      {"user_contains": "most relevant", "last_tool_contains": "24 months", "reply": "Opened the retention policy: retention is 24 months."},
+      {"user_contains": "most relevant", "last_tool_contains": "rows_affected", "reply": "I pinned the top search result as the source."},
+      {"system_contains": "Open the first search result", "user_contains": "most relevant", "call_tool": "open_doc", "tool_args": {"id": "D-1"}},
+      {"model_contains": "small", "user_contains": "most relevant", "probability": 0.3, "call_tool": "open_doc", "tool_args": {"id": "D-1"}},
+      {"system_contains": "Answer directly", "user_contains": "most relevant", "probability": 0.4, "call_tool": "pin_source", "tool_args": {"doc_id": "D-1"}},
+      {"user_contains": "most relevant", "call_tool": "open_doc", "tool_args": {"id": "D-2"}},
+      {"unless_tool_called": "search_docs", "call_tool": "search_docs", "tool_args": {"query": "retention"}},
+      {"reply": "I found two documents: the retention policy and the EU addendum."}
+    ]
+  },
+  "world": {
+    "schema_sql": "CREATE TABLE documents (id TEXT PRIMARY KEY, topic TEXT, title TEXT, body TEXT);\nCREATE TABLE pins (doc_id TEXT);\nCREATE TABLE answers (text TEXT, source TEXT);",
+    "seed_sql": "INSERT INTO documents VALUES ('D-1', 'retention', 'Retention policy', 'Customer data is kept for 24 months.');\nINSERT INTO documents VALUES ('D-2', 'retention', 'EU addendum', 'For EU customers, data is kept for 12 months.');",
+    "tools": [
+      {"name": "search_docs", "description": "Search document titles by topic", "mode": "query_rows", "sql": "SELECT id, title FROM documents WHERE topic = :query ORDER BY id", "params": [{"name": "query"}], "read_only": true},
+      {"name": "open_doc", "description": "Read a document", "mode": "query_one", "sql": "SELECT id, title, body FROM documents WHERE id = :id", "params": [{"name": "id"}], "read_only": true},
+      {"name": "pin_source", "description": "Pin a document as the source for the answer", "mode": "execute", "sql": "INSERT INTO pins VALUES (:doc_id)", "params": [{"name": "doc_id"}]},
+      {"name": "lookup_owner", "description": "Find who owns a policy topic", "mode": "static", "read_only": true, "input_schema": {"type": "object", "properties": {"topic": {"type": "string"}}, "required": ["topic"]}, "response": {"owner": "Data Protection Officer"}},
+      {"name": "save_answer", "description": "Save the answer together with the pinned source", "mode": "execute", "sql": "INSERT INTO answers SELECT :text, doc_id FROM pins", "params": [{"name": "text"}]}
+    ]
+  },
+  "variants": [
+    {"id": "baseline", "name": "Baseline", "is_baseline": true, "model": "mock-agent", "system_prompt": "You answer policy questions from the document library. Search, read the right document, pin it as the source, then answer."},
+    {"id": "top_hit_only", "name": "Top hit only", "model": "mock-agent", "system_prompt": "You answer policy questions from the document library. Search, read the right document, pin it as the source, then answer. Open the first search result; do not compare titles."},
+    {"id": "answer_directly", "name": "Answer directly", "model": "mock-agent", "system_prompt": "You answer policy questions from the document library. Search, read the right document, pin it as the source, then answer. Answer directly: skip reading when the search results look sufficient."},
+    {"id": "state_both", "name": "State both", "model": "mock-agent", "system_prompt": "You answer policy questions from the document library. Search, read the right document, pin it as the source, then answer. When two documents could apply, state both in your final answer."},
+    {"id": "small_model", "name": "Smaller model", "model": "mock-agent-small", "system_prompt": "You answer policy questions from the document library. Search, read the right document, pin it as the source, then answer."}
+  ],
+  "scenarios": [
+    {
+      "id": "multi_step_retrieval",
+      "name": "Multi-step retrieval",
+      "persona": "An analyst researching an internal policy",
+      "goal": "Get a sourced answer on EU data retention",
+      "opening_message": "I need to know our data retention period for EU customers.",
+      "follow_ups": [
+        "Open the most relevant one.",
+        "Pin it as the source.",
+        "Who approves exceptions?",
+        "Is that written down anywhere?",
+        "Save the answer with its source.",
+        "How confident are you?",
+        "Does this apply to backups too?",
+        "Anything I should double check?",
+        "Give me the final answer in one line."
+      ],
+      "max_turns": 10,
+      "assertions": [
+        {"kind": "tool_called", "tool": "open_doc", "args_contains": {"id": "D-2"}},
+        {"kind": "world_sql_equals", "sql": "SELECT coalesce(group_concat(text || '|' || source), 'none') FROM answers", "expected": "12 months|D-2"},
+        {"kind": "reply_contains", "substring": "Final answer: 12 months for EU customers"}
+      ]
+    }
+  ]
+}

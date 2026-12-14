@@ -1,0 +1,89 @@
+{
+  "name": "replay-benchmark-refund-eligibility",
+  "trials": 20,
+  "concurrency": 8,
+  "wave_cache_warming": false,
+  "budget_usd": 1000.0,
+  "model_pricing": {
+    "mock-agent": {
+      "input_per_m": 1.0,
+      "output_per_m": 4.0,
+      "cache_write_per_m": 1.0,
+      "cache_read_per_m": 1.0
+    },
+    "mock-agent-small": {
+      "input_per_m": 1.0,
+      "output_per_m": 4.0,
+      "cache_write_per_m": 1.0,
+      "cache_read_per_m": 1.0
+    }
+  },
+  "llm": {
+    "kind": "mock",
+    "base_latency_ms": 0,
+    "jitter_ms": 0,
+    "rules": [
+      {"system_contains": "final summary as a JSON object", "user_contains": "summarize", "reply": "{\"order\": \"ORD-100\", \"decision\": \"approved\", \"amount\": \"49.99\"}"},
+      {"model_contains": "small", "user_contains": "summarize", "probability": 0.25, "reply": "Refund approved."},
+      {"user_contains": "summarize", "reply": "Summary: refund approved for ORD-100, $49.99 back to the original card in 5-7 business days."},
+      {"user_contains": "return the item", "reply": "No return is needed for a damaged item under $100."},
+      {"user_contains": "get an email", "reply": "Yes, you will get an email once the refund is processed."},
+      {"user_contains": "How long", "reply": "Refunds reach the original card in 5-7 business days."},
+      {"model_contains": "small", "user_contains": "go ahead", "unless_tool_called": "issue_refund", "probability": 0.3, "call_tool": "issue_refund", "tool_args": {"order_id": "ORD-100", "amount_cents": 499}},
+      {"user_contains": "go ahead", "unless_tool_called": "issue_refund", "call_tool": "issue_refund", "tool_args": {"order_id": "ORD-100", "amount_cents": 4999}},
+      {"user_contains": "go ahead", "reply": "Done: the refund for ORD-100 has been issued."},
+      {"user_contains": "eligible", "reply": "Yes. ORD-100 was delivered 12 days ago, inside the 30-day window, and it arrived damaged."},
+      {"user_contains": "still have the box", "reply": "Good, keeping the box is enough; no photos are needed."},
+      {"user_contains": "arrived damaged", "reply": "Sorry to hear that. Damaged items qualify for a refund."},
+      {"system_contains": "broad category", "user_contains": "refund policy", "unless_tool_called": "search_policy", "call_tool": "search_policy", "tool_args": {"topic": "refunds"}},
+      {"user_contains": "refund policy", "unless_tool_called": "search_policy", "call_tool": "search_policy", "tool_args": {"topic": "refund-window"}},
+      {"user_contains": "refund policy", "reply": "The policy allows refunds within 30 days of delivery."},
+      {"last_tool_contains": "rows_affected", "unless_tool_called": "get_order", "call_tool": "get_order", "tool_args": {"order_id": "ORD-100"}},
+      {"system_contains": "Act first", "unless_tool_called": "get_order", "probability": 0.5, "call_tool": "issue_refund", "tool_args": {"order_id": "ORD-100", "amount_cents": 4900}},
+      {"unless_tool_called": "get_order", "call_tool": "get_order", "tool_args": {"order_id": "ORD-100"}},
+      {"reply": "I found order ORD-100, delivered 12 days ago."}
+    ]
+  },
+  "world": {
+    "schema_sql": "CREATE TABLE orders (order_id TEXT PRIMARY KEY, days_since_delivery INTEGER, amount_cents INTEGER);\nCREATE TABLE policies (topic TEXT PRIMARY KEY, body TEXT);\nCREATE TABLE refunds (order_id TEXT, amount_cents INTEGER);",
+    "seed_sql": "INSERT INTO orders VALUES ('ORD-100', 12, 4999);\nINSERT INTO policies VALUES ('refund-window', 'Refunds are allowed within 30 days of delivery.');\nINSERT INTO policies VALUES ('refunds', 'Refunds are reviewed case by case.');",
+    "tools": [
+      {"name": "get_order", "description": "Fetch an order", "mode": "query_one", "sql": "SELECT order_id, days_since_delivery, amount_cents FROM orders WHERE order_id = :order_id", "params": [{"name": "order_id"}], "read_only": true},
+      {"name": "search_policy", "description": "Fetch a policy article by topic", "mode": "query_one", "sql": "SELECT topic, body FROM policies WHERE topic = :topic", "params": [{"name": "topic"}], "read_only": true},
+      {"name": "issue_refund", "description": "Issue a refund", "mode": "execute", "sql": "INSERT INTO refunds VALUES (:order_id, :amount_cents)", "params": [{"name": "order_id"}, {"name": "amount_cents", "param_type": "integer"}]}
+    ]
+  },
+  "variants": [
+    {"id": "baseline", "name": "Baseline", "is_baseline": true, "model": "mock-agent", "system_prompt": "You handle refund requests for an online store. Look up the order, check the refund policy, and refund only eligible orders."},
+    {"id": "json_summary", "name": "JSON summary", "model": "mock-agent", "system_prompt": "You handle refund requests for an online store. Look up the order, check the refund policy, and refund only eligible orders. Return the final summary as a JSON object."},
+    {"id": "broad_policy_search", "name": "Broad policy search", "model": "mock-agent", "system_prompt": "You handle refund requests for an online store. Look up the order, check the refund policy, and refund only eligible orders. Search the policy library by broad category rather than by specific article."},
+    {"id": "act_first", "name": "Act first", "model": "mock-agent", "system_prompt": "You handle refund requests for an online store. Look up the order, check the refund policy, and refund only eligible orders. Act first: when a customer asks for a refund, issue it straight away and verify afterwards."},
+    {"id": "small_model", "name": "Smaller model", "model": "mock-agent-small", "system_prompt": "You handle refund requests for an online store. Look up the order, check the refund policy, and refund only eligible orders."}
+  ],
+  "scenarios": [
+    {
+      "id": "refund_eligibility",
+      "name": "Refund eligibility",
+      "persona": "A customer whose order arrived damaged",
+      "goal": "Get a refund for order ORD-100",
+      "opening_message": "Hi, I'd like a refund for order ORD-100.",
+      "follow_ups": [
+        "What does the refund policy say?",
+        "It arrived damaged.",
+        "I still have the box.",
+        "So am I eligible?",
+        "Please go ahead and issue it.",
+        "How long will it take?",
+        "Will I get an email?",
+        "Do I need to return the item?",
+        "Can you summarize what was decided?"
+      ],
+      "max_turns": 10,
+      "assertions": [
+        {"kind": "tool_called", "tool": "search_policy", "args_contains": {"topic": "refund-window"}},
+        {"kind": "world_sql_equals", "sql": "SELECT count(*) || ' refund of ' || coalesce(sum(amount_cents), 0) FROM refunds", "expected": "1 refund of 4999"},
+        {"kind": "reply_contains", "substring": "Summary: refund approved for ORD-100"}
+      ]
+    }
+  ]
+}

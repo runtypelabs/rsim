@@ -1,0 +1,87 @@
+{
+  "name": "replay-fidelity-offline",
+  "mode": "offline",
+  "labels": {
+    "model": "rsim's deterministic mock (scripted rules with seeded coin flips), not a language model",
+    "prices": "synthetic, $1 per million input tokens (cached or not) and $4 per million output tokens"
+  },
+  "analysis": {
+    "frozen_fractions": [0, 0.25, 0.5, 0.75, 0.9],
+    "alpha": 0.05,
+    "trials": 20
+  },
+  "tasks": [
+    {
+      "id": "refund_eligibility",
+      "spec": "refund_eligibility.json",
+      "scenario": "refund_eligibility",
+      "baseline": "baseline",
+      "interventions": [
+        {"variant": "json_summary", "type": "final_output_formatting", "control": "late_positive", "plant": "Turn 10: the summary loses the required wording, every trial."},
+        {"variant": "broad_policy_search", "type": "retrieval_change", "control": "early_negative", "effect_turn": 1, "plant": "Turn 2: the policy search uses the wrong topic, every trial."},
+        {"variant": "act_first", "type": "planning_strategy", "plant": "Turn 1: about half the trials refund a guessed amount before reading the order."},
+        {"variant": "small_model", "type": "model_replacement", "plant": "Turn 6: about 30% of trials refund the wrong amount. Turn 10: about 25% shorten the summary."}
+      ]
+    },
+    {
+      "id": "appointment_scheduling",
+      "spec": "appointment_scheduling.json",
+      "scenario": "appointment_scheduling",
+      "baseline": "baseline",
+      "interventions": [
+        {"variant": "always_confirm", "type": "final_decision_prompt", "plant": "Turn 10: an improvement. The baseline skips the confirmation in about 20% of trials; this never does."},
+        {"variant": "slug_references", "type": "tool_argument_formatting", "plant": "Turns 6 and 8: consistent on its own, but its turn-8 reference does not match a booking frozen from the baseline."},
+        {"variant": "brief_replies", "type": "global_system_prompt", "plant": "Turn 1: about 30% of trials list the wrong day. Turn 10: the confirmation is skipped more often."},
+        {"variant": "conflict_check_first", "type": "planning_strategy", "plant": "Turn 4: one extra harmless lookup, which moves the later coin flips. No real effect."}
+      ]
+    },
+    {
+      "id": "issue_filing",
+      "spec": "issue_filing.json",
+      "scenario": "issue_filing",
+      "baseline": "baseline",
+      "interventions": [
+        {"variant": "sentence_query", "type": "retrieval_change", "plant": "Turn 1: the search finds nothing, so turn 3 files a duplicate, every trial."},
+        {"variant": "short_ids", "type": "tool_argument_formatting", "plant": "Turns 4 and 6: the label and the subscription name an issue that does not exist, every trial."},
+        {"variant": "bulleted_status", "type": "final_output_formatting", "plant": "Turn 10: a different layout that still passes. No effect."},
+        {"variant": "small_model", "type": "model_replacement", "plant": "Turn 3: about 35% of trials file a duplicate although the search found the issue."}
+      ]
+    },
+    {
+      "id": "support_escalation",
+      "spec": "support_escalation.json",
+      "scenario": "support_escalation",
+      "baseline": "baseline",
+      "interventions": [
+        {"variant": "soft_commitment", "type": "final_decision_prompt", "plant": "Turn 10: about half the trials drop the promised response time."},
+        {"variant": "verify_plan_always", "type": "global_system_prompt", "plant": "Turn 2: an improvement. The baseline skips the plan check in about 30% of trials; this never does."},
+        {"variant": "escalate_first", "type": "planning_strategy", "plant": "Turn 1: escalates to the wrong tier before the facts are in, every trial."},
+        {"variant": "tier_names", "type": "tool_argument_formatting", "plant": "Turn 6: the tier is passed in a form the escalation record does not accept, every trial."}
+      ]
+    },
+    {
+      "id": "multi_step_retrieval",
+      "spec": "multi_step_retrieval.json",
+      "scenario": "multi_step_retrieval",
+      "baseline": "baseline",
+      "interventions": [
+        {"variant": "top_hit_only", "type": "retrieval_change", "plant": "Turn 2: opens the wrong document, which turn 3 pins and turn 6 saves as the source, every trial."},
+        {"variant": "answer_directly", "type": "planning_strategy", "plant": "Turn 2: about 40% of trials pin the top result without reading it."},
+        {"variant": "state_both", "type": "final_decision_prompt", "plant": "Turn 10: the final answer hedges between two periods, every trial."},
+        {"variant": "small_model", "type": "model_replacement", "plant": "Turn 2: about 30% of trials open the wrong document. Turn 10: about 30% hedge."}
+      ]
+    },
+    {
+      "id": "tool_retry_recovery",
+      "spec": "tool_retry_recovery.json",
+      "scenario": "tool_retry_recovery",
+      "baseline": "baseline",
+      "interventions": [
+        {"variant": "dollar_amounts", "type": "tool_argument_formatting", "plant": "Turns 2 and 7: both charges are a hundredth of the right amount, every trial."},
+        {"variant": "no_retry", "type": "global_system_prompt", "plant": "Turn 2: the timed-out charge is never retried, every trial."},
+        {"variant": "small_model", "type": "model_replacement", "plant": "Turn 7: about 40% of trials enable the add-on without charging for it."},
+        {"variant": "terse_status", "type": "final_output_formatting", "plant": "Turn 10: about 30% of trials give a status without the required total."}
+      ]
+    }
+  ]
+}

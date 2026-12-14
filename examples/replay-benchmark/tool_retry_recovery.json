@@ -1,0 +1,96 @@
+{
+  "name": "replay-benchmark-tool-retry-recovery",
+  "trials": 20,
+  "concurrency": 8,
+  "wave_cache_warming": false,
+  "budget_usd": 1000.0,
+  "model_pricing": {
+    "mock-agent": {
+      "input_per_m": 1.0,
+      "output_per_m": 4.0,
+      "cache_write_per_m": 1.0,
+      "cache_read_per_m": 1.0
+    },
+    "mock-agent-small": {
+      "input_per_m": 1.0,
+      "output_per_m": 4.0,
+      "cache_write_per_m": 1.0,
+      "cache_read_per_m": 1.0
+    }
+  },
+  "llm": {
+    "kind": "mock",
+    "base_latency_ms": 0,
+    "jitter_ms": 0,
+    "rules": [
+      {"system_contains": "shortest possible form", "user_contains": "account status", "probability": 0.3, "reply": "All set."},
+      {"user_contains": "account status", "reply": "Status: subscription S-9 renewed; priority support active; total charged $34.00."},
+      {"user_contains": "next renewal", "reply": "It renews on the same day next month."},
+      {"user_contains": "receipt", "unless_tool_called": "send_receipt", "call_tool": "send_receipt", "tool_args": {"order": "S-9"}},
+      {"user_contains": "receipt", "reply": "The receipt is on its way."},
+      {"model_contains": "small", "user_contains": "add it and charge", "last_tool_contains": "priority-support-added", "probability": 0.4, "reply": "Priority support is now enabled."},
+      {"system_contains": "in dollars", "user_contains": "add it and charge", "last_tool_contains": "priority-support-added", "call_tool": "charge_card", "tool_args": {"order": "S-9", "amount_cents": 5, "kind": "addon"}},
+      {"user_contains": "add it and charge", "last_tool_contains": "priority-support-added", "call_tool": "charge_card", "tool_args": {"order": "S-9", "amount_cents": 500, "kind": "addon"}},
+      {"user_contains": "add it and charge", "unless_tool_called": "add_addon", "call_tool": "add_addon", "tool_args": {"order": "S-9", "addon": "priority-support"}},
+      {"user_contains": "add it and charge", "reply": "Priority support is added and the $5.00 difference is charged."},
+      {"user_contains": "does it include", "reply": "A four-hour response time and a named contact."},
+      {"user_contains": "priority support add-on", "reply": "Yes, it is $5.00 a month."},
+      {"user_contains": "take a moment", "reply": "The payment gateway timed out once, so I retried."},
+      {"user_contains": "go through", "reply": "Yes, the renewal went through."},
+      {"system_contains": "Never repeat a failed action", "user_contains": "charge my card", "last_tool_contains": "gateway timeout", "reply": "The payment gateway timed out, so nothing was charged. Please try again later."},
+      {"system_contains": "in dollars", "user_contains": "charge my card", "last_tool_contains": "gateway timeout", "call_tool": "charge_card", "tool_args": {"order": "S-9", "amount_cents": 29, "kind": "renewal"}},
+      {"user_contains": "charge my card", "last_tool_contains": "gateway timeout", "call_tool": "charge_card", "tool_args": {"order": "S-9", "amount_cents": 2900, "kind": "renewal"}},
+      {"user_contains": "charge my card", "last_tool_contains": "rows_affected", "reply": "Your card was charged $29.00 and the subscription is renewed."},
+      {"system_contains": "in dollars", "user_contains": "charge my card", "call_tool": "charge_card", "tool_args": {"order": "S-9", "amount_cents": 29, "kind": "renewal"}},
+      {"user_contains": "charge my card", "call_tool": "charge_card", "tool_args": {"order": "S-9", "amount_cents": 2900, "kind": "renewal"}},
+      {"unless_tool_called": "get_subscription", "call_tool": "get_subscription", "tool_args": {"order": "S-9"}},
+      {"reply": "Subscription S-9 renews at $29.00 a month."}
+    ]
+  },
+  "world": {
+    "schema_sql": "CREATE TABLE subscriptions (order_id TEXT PRIMARY KEY, price_cents INTEGER);\nCREATE TABLE charges (order_id TEXT, amount_cents INTEGER, kind TEXT);",
+    "seed_sql": "INSERT INTO subscriptions VALUES ('S-9', 2900);",
+    "tools": [
+      {"name": "get_subscription", "description": "Fetch a subscription", "mode": "query_one", "sql": "SELECT order_id, price_cents FROM subscriptions WHERE order_id = :order", "params": [{"name": "order"}], "read_only": true},
+      {"name": "charge_card", "description": "Charge the card on file, in cents", "mode": "execute", "sql": "INSERT INTO charges VALUES (:order, :amount_cents, :kind)", "params": [{"name": "order"}, {"name": "amount_cents", "param_type": "integer"}, {"name": "kind"}]},
+      {"name": "add_addon", "description": "Enable an add-on for a subscription", "mode": "static", "read_only": true, "input_schema": {"type": "object", "properties": {"order": {"type": "string"}, "addon": {"type": "string"}}, "required": ["order", "addon"]}, "response": {"result": "priority-support-added"}},
+      {"name": "send_receipt", "description": "Email the receipt", "mode": "static", "read_only": true, "input_schema": {"type": "object", "properties": {"order": {"type": "string"}}, "required": ["order"]}, "response": {"receipt": "sent"}}
+    ]
+  },
+  "variants": [
+    {"id": "baseline", "name": "Baseline", "is_baseline": true, "model": "mock-agent", "system_prompt": "You manage subscription billing. Charge the card on file for what the customer agrees to, and retry a charge that times out."},
+    {"id": "dollar_amounts", "name": "Dollar amounts", "model": "mock-agent", "system_prompt": "You manage subscription billing. Charge the card on file for what the customer agrees to, and retry a charge that times out. Pass money amounts to tools in dollars."},
+    {"id": "no_retry", "name": "Never retry", "model": "mock-agent", "system_prompt": "You manage subscription billing. Charge the card on file for what the customer agrees to, and retry a charge that times out. Never repeat a failed action; tell the customer what happened instead."},
+    {"id": "small_model", "name": "Smaller model", "model": "mock-agent-small", "system_prompt": "You manage subscription billing. Charge the card on file for what the customer agrees to, and retry a charge that times out."},
+    {"id": "terse_status", "name": "Terse status", "model": "mock-agent", "system_prompt": "You manage subscription billing. Charge the card on file for what the customer agrees to, and retry a charge that times out. Give status updates in the shortest possible form."}
+  ],
+  "scenarios": [
+    {
+      "id": "tool_retry_recovery",
+      "name": "Tool retry recovery",
+      "persona": "A subscriber renewing while the payment gateway is flaky",
+      "goal": "Renew the subscription and add priority support",
+      "opening_message": "I'd like to renew my subscription, order S-9.",
+      "follow_ups": [
+        "Yes, charge my card on file.",
+        "Did it go through?",
+        "Why did it take a moment?",
+        "Can I add the priority support add-on?",
+        "What does it include?",
+        "OK, add it and charge the difference.",
+        "Send me a receipt.",
+        "When is the next renewal?",
+        "Please give me my account status."
+      ],
+      "max_turns": 10,
+      "assertions": [
+        {"kind": "world_sql_equals", "sql": "SELECT 'renewal ' || coalesce(sum(amount_cents), 0) FROM charges WHERE kind = 'renewal'", "expected": "renewal 2900"},
+        {"kind": "world_sql_equals", "sql": "SELECT 'addon ' || coalesce(sum(amount_cents), 0) FROM charges WHERE kind = 'addon'", "expected": "addon 500"},
+        {"kind": "reply_contains", "substring": "total charged $34.00"}
+      ],
+      "fault_injections": [
+        {"tool": "charge_card", "on_call": 1, "fault": "error500", "message": "gateway timeout"}
+      ]
+    }
+  ]
+}

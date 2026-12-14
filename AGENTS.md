@@ -16,6 +16,7 @@ the traps to avoid. [CONTRIBUTING.md](CONTRIBUTING.md) covers pull requests.
 | One test by name | `cargo nextest run -p rsim-core -E 'test(name_fragment)'` |
 | One integration test module | `cargo nextest run -p rsim -E 'test(/^replay_cli::/)'` |
 | End-to-end offline journeys | `scripts/control_rsim.py build && scripts/control_rsim.py all --json` |
+| Replay fidelity and cost benchmark (offline) | `scripts/replay_benchmark.py offline --json` after the build above |
 
 `cargo xtask` is defined in `crates/xtask` and is the single definition that the Claude
 Code stop hook and CI also call. If you change what "passing" means, change it there.

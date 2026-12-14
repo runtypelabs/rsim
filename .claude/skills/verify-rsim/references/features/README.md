@@ -21,6 +21,12 @@ these fixtures is end to end.
 - [Dispatch issue tools](dispatch.md)
 - [Rebuild static reports](report.md)
 
+Run `scripts/replay_benchmark.py offline --json` separately for the
+[replay fidelity benchmark](../../../../../examples/replay-benchmark/VERIFY.md).
+The controller checks that zero-prefix cost matches full execution and each
+alternative charges baseline acquisition once. Require `controls_ok: true`,
+including both planted controls when running the full grid.
+
 Separately, run `RSIM_OFFLINE=1 RSIM_PRICING_SOURCE=none scripts/control_rsim.py lessons --json`
 for the [worked examples](../../../../../docs/evaluation-design.md). Expect
 `ok: true`, including the intentional nonzero exits. Check `calendar/episodes.jsonl`
