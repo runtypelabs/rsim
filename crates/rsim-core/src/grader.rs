@@ -67,11 +67,42 @@ pub struct AssertionOutcome {
     /// The scenario marked this check `critical`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub critical: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub failed_children: Vec<String>,
 }
 
 impl AssertionOutcome {
     pub fn new(label: impl Into<String>, passed: bool, detail: impl Into<String>) -> Self {
-        Self { label: label.into(), passed, detail: detail.into(), error: None, cost_usd: None, duration_ms: None, critical: false }
+        Self {
+            label: label.into(),
+            passed,
+            detail: detail.into(),
+            error: None,
+            cost_usd: None,
+            duration_ms: None,
+            critical: false,
+            failed_children: Vec::new(),
+        }
+    }
+
+    #[must_use]
+    pub fn failure_path(&self) -> String {
+        match self.failed_children.as_slice() {
+            [] => self.label.clone(),
+            [only] => format!("{} > {only}", self.label),
+            many => format!("{} > [{}]", self.label, many.join(", ")),
+        }
+    }
+
+    #[must_use]
+    pub fn has_failed_label_prefix(&self, prefix: &str) -> bool {
+        self.label.starts_with(prefix)
+            || self.failed_children.iter().any(|entry| {
+                entry.starts_with(prefix)
+                    || entry.contains(&format!(" > {prefix}"))
+                    || entry.contains(&format!("[{prefix}"))
+                    || entry.contains(&format!(", {prefix}"))
+            })
     }
 
     fn errored(label: impl Into<String>, error: impl Into<String>) -> Self {
@@ -569,13 +600,16 @@ async fn eval_all(label: String, validators: &[AssertionSpec], input: EvalInput<
         let ValidatorEval { outcome, scoring_error, unsampled } = res;
         if scoring_error.is_some() || unsampled {
             let detail = format!("unscoreable child {}: {}", outcome.label, outcome.detail);
-            let error = outcome.error.or_else(|| scoring_error.clone());
-            let outcome = AssertionOutcome { error, ..AssertionOutcome::new(label, false, detail) };
+            let error = outcome.error.clone().or_else(|| scoring_error.clone());
+            let failed_children = vec![outcome.failure_path()];
+            let outcome = AssertionOutcome { error, failed_children, ..AssertionOutcome::new(label, false, detail) };
             return ValidatorEval { outcome, scoring_error, unsampled }.measured(cost, start);
         }
         if !outcome.passed {
             let detail = format!("failed at {}: {}", outcome.label, outcome.detail);
-            return ValidatorEval::scored(AssertionOutcome::new(label, false, detail)).measured(cost, start);
+            let failed_children = vec![outcome.failure_path()];
+            let outcome = AssertionOutcome { failed_children, ..AssertionOutcome::new(label, false, detail) };
+            return ValidatorEval::scored(outcome).measured(cost, start);
         }
         passed_parts.push(outcome.label);
     }
@@ -593,6 +627,8 @@ async fn eval_any(label: String, validators: &[AssertionSpec], input: EvalInput<
     let mut first_error: Option<(String, Option<String>)> = None;
     let mut any_unsampled = false;
     let mut failed_parts = Vec::with_capacity(validators.len());
+    let mut failed_children = Vec::with_capacity(validators.len());
+    let mut errored_children = Vec::new();
     for child in validators {
         let res = eval_validator_spec(child, false, input, judge_usage).await;
         add_child_cost(&mut cost, &res);
@@ -600,20 +636,33 @@ async fn eval_any(label: String, validators: &[AssertionSpec], input: EvalInput<
         if res.scoring_error.is_none() && !res.unsampled && res.outcome.passed {
             return ValidatorEval::scored(AssertionOutcome::new(label, true, format!("matched {part}"))).measured(cost, start);
         }
+        let child_path = res.outcome.failure_path();
         if let Some(err) = res.scoring_error {
+            errored_children.push(child_path.clone());
             first_error.get_or_insert((err, res.outcome.error));
         }
         any_unsampled |= res.unsampled;
         failed_parts.push(part);
+        failed_children.push(child_path);
     }
     if let Some((err, raw)) = first_error {
         let error = raw.or_else(|| Some(err.clone()));
-        let outcome = AssertionOutcome { error, ..AssertionOutcome::new(label, false, format!("unscoreable branch: {err}")) };
+        let outcome = AssertionOutcome {
+            error,
+            failed_children: errored_children,
+            ..AssertionOutcome::new(label, false, format!("unscoreable branch: {err}"))
+        };
         ValidatorEval { outcome, scoring_error: Some(err), unsampled: false }
     } else if any_unsampled {
-        ValidatorEval::unsampled(label, format!("{UNSCORED_BY_SAMPLE}: no branch passed and a branch was unsampled"))
+        let mut eval = ValidatorEval::unsampled(label, format!("{UNSCORED_BY_SAMPLE}: no branch passed and a branch was unsampled"));
+        eval.outcome.failed_children = failed_children;
+        eval
     } else {
-        ValidatorEval::scored(AssertionOutcome::new(label, false, format!("none passed ({})", failed_parts.join("; "))))
+        let outcome = AssertionOutcome {
+            failed_children,
+            ..AssertionOutcome::new(label, false, format!("none passed ({})", failed_parts.join("; ")))
+        };
+        ValidatorEval::scored(outcome)
     }
     .measured(cost, start)
 }
@@ -627,15 +676,22 @@ async fn eval_not(
     let start = Instant::now();
     let ValidatorEval { outcome: child, scoring_error, unsampled } = eval_validator_spec(validator, false, input, judge_usage).await;
     let label = format!("not({})", name.unwrap_or(&child.label));
+    let child_path = child.failure_path();
     let scoring_error = scoring_error.or(child.error);
     if scoring_error.is_some() || unsampled {
         let detail = format!("cannot negate errored/unscoreable {}: {}", child.label, child.detail);
-        let outcome = AssertionOutcome { error: scoring_error.clone(), ..AssertionOutcome::new(label, false, detail) };
+        let outcome = AssertionOutcome {
+            error: scoring_error.clone(),
+            failed_children: vec![child_path],
+            ..AssertionOutcome::new(label, false, detail)
+        };
         return ValidatorEval { outcome, scoring_error, unsampled }.measured(child.cost_usd, start);
     }
     let was = if child.passed { "was pass" } else { "was fail" };
     let detail = format!("negated {} ({was}): {}", child.label, child.detail);
-    ValidatorEval::scored(AssertionOutcome::new(label, !child.passed, detail)).measured(child.cost_usd, start)
+    let failed_children = if child.passed { vec![child_path] } else { Vec::new() };
+    let outcome = AssertionOutcome { failed_children, ..AssertionOutcome::new(label, !child.passed, detail) };
+    ValidatorEval::scored(outcome).measured(child.cost_usd, start)
 }
 
 /// `None` when the check needs a judge, a decision model, a hook or child checks.

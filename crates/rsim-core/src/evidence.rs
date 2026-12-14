@@ -1645,6 +1645,7 @@ mod tests {
             cost_usd: None,
             duration_ms: None,
             critical,
+            failed_children: Vec::new(),
         };
         let clean: Vec<Vec<AssertionOutcome>> = (0..24).map(|_| vec![check(true, true), check(false, false)]).collect();
         let c = critical_checks(clean.iter().enumerate().map(|(i, a)| (i.to_string(), a.as_slice()))).unwrap();

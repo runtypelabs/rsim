@@ -51,6 +51,8 @@ pub struct Preview {
     pub budget_usd: f64,
     pub concurrency: usize,
     pub simulated_judge: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unpriced_decision_models: Vec<String>,
 }
 
 debug_fields!(Preview, episodes, judge_checks, external_checks, concurrency, simulated_judge);
@@ -76,10 +78,12 @@ fn safe_failure(grade: &GradeResult) -> Option<String> {
     if grade.status == GradeStatus::Graded {
         return None;
     }
-    let message = if grade.assertions.iter().any(|a| a.label.starts_with("exec(") && a.error.is_some()) {
+    let message = if grade.assertions.iter().any(|a| a.error.is_some() && a.has_failed_label_prefix("exec(")) {
         "External check failed to produce a result. Check the command and its JSON response."
     } else if grade.scoring_error.as_deref().is_some_and(|s| s.starts_with("scoring_failed: run budget exhausted")) {
         "Judge budget exhausted. Reduce concurrency or raise the budget."
+    } else if grade.scoring_error.as_deref().is_some_and(|s| s.contains("no pricing for decision model")) {
+        "Missing pricing for the decision model. Add [model_pricing] to the checks file or pass --pricing-file."
     } else {
         "Scoring failed. Check the judge settings and response format."
     };
@@ -141,6 +145,8 @@ pub struct Request<'a> {
     pub budget_usd: f64,
     pub concurrency: usize,
     pub use_cache: bool,
+    pub pricing_overrides: BTreeMap<String, ModelPricing>,
+    pub catalog_pricing: BTreeMap<String, ModelPricing>,
 }
 
 debug_fields!(Request<'_>, concurrency, use_cache);
@@ -234,6 +240,15 @@ pub fn prepare(request: Request<'_>) -> Result<Prepared<'_>> {
     let model_checks = counts.llm_rubrics + counts.decisions;
     let simulated_judge = (counts.llm_rubrics > 0 && matches!(checks.judge_llm, Some(LlmSpec::Mock { .. })))
         || score::uses_mock_decision(&checks.assertions, checks.decision_llm.as_ref());
+    let mut merged_pricing = request.pricing_overrides.clone();
+    merged_pricing.extend(checks.model_pricing.clone());
+    let unpriced_decision_models = score::unpriced_decision_models(
+        &checks.assertions,
+        checks.decision_llm.as_ref(),
+        checks.decision_model.as_deref(),
+        &merged_pricing,
+        &request.catalog_pricing,
+    );
     let preview = Preview {
         source_digest,
         checks_digest: hex::encode(Sha256::digest(serde_json::to_vec(&checks)?)),
@@ -243,6 +258,7 @@ pub fn prepare(request: Request<'_>) -> Result<Prepared<'_>> {
         budget_usd: request.budget_usd,
         concurrency: request.concurrency.min(packs.len()),
         simulated_judge,
+        unpriced_decision_models,
     };
     Ok(Prepared { preview, request, checks, counts, packs, prior })
 }
@@ -261,6 +277,8 @@ impl Prepared<'_> {
                 fs::create_dir(path)?;
             }
         }
+        let mut model_pricing = request.pricing_overrides;
+        model_pricing.extend(checks.model_pricing);
         let judge = match &checks.judge_llm {
             Some(provider) if counts.llm_rubrics > 0 => JudgeEngine::for_run(
                 dir,
@@ -268,8 +286,8 @@ impl Prepared<'_> {
                 Some(provider),
                 checks.judge_model.as_deref(),
                 None,
-                &checks.model_pricing,
-                &BTreeMap::new(),
+                &model_pricing,
+                &request.catalog_pricing,
                 Duration::from_secs(60),
             )?,
             _ => JudgeEngine::open(dir),
@@ -280,8 +298,8 @@ impl Prepared<'_> {
                 &LlmSpec::default(),
                 checks.decision_llm.clone(),
                 checks.decision_model.clone(),
-                checks.model_pricing.clone(),
-                BTreeMap::new(),
+                model_pricing,
+                request.catalog_pricing,
                 Duration::from_secs(60),
             )
         });
@@ -308,7 +326,7 @@ impl Prepared<'_> {
                     judge_input_tokens: usage.input_tokens,
                     judge_output_tokens: usage.output_tokens,
                     scoring_error: safe_failure(&grade),
-                    failed_checks: grade.assertions.into_iter().filter(|a| !a.passed).map(|a| a.label).collect(),
+                    failed_checks: grade.assertions.into_iter().filter(|a| !a.passed).map(|a| a.failure_path()).collect(),
                 })
             }
         };
