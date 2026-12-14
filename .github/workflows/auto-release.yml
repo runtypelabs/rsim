@@ -1,0 +1,81 @@
+name: Release version bumps
+
+on:
+  push:
+    branches: [main]
+    paths: [Cargo.toml]
+  workflow_dispatch:
+    inputs:
+      before:
+        description: Full base commit SHA for a read-only check against the selected ref
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  detect:
+    name: Detect a stable workspace version bump
+    if: github.repository == 'runtypelabs/rsim' && !github.event.deleted && !github.event.forced
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Compare the exact before and after revisions
+        id: version
+        env:
+          BEFORE: ${{ github.event.before || inputs.before }}
+        run: |
+          tag="$(python3 scripts/ci/rsim_auto_release.py detect "$BEFORE" "$GITHUB_SHA")"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if [ -n "$tag" ]; then
+            echo "Release candidate: $tag at $GITHUB_SHA"
+          else
+            echo "No stable workspace version bump"
+          fi
+
+  ci:
+    name: Require successful main CI for the exact candidate
+    if: github.event_name == 'push' && needs.detect.outputs.tag != ''
+    needs: detect
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Wait for main CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/rsim_auto_release.py wait-for-ci
+
+  dispatch:
+    name: Tag and dispatch Release
+    needs: [detect, ci]
+    if: github.event_name == 'push' && needs.detect.outputs.tag != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: auto-release-${{ needs.detect.outputs.tag }}
+      cancel-in-progress: false
+    permissions:
+      actions: write
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Create the version tag and dispatch Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.detect.outputs.tag }}
+        run: python3 scripts/ci/rsim_auto_release.py dispatch "$TAG"
