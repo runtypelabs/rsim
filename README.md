@@ -12,15 +12,22 @@ For ease of composition and use by agents, every command supports `--json` mode 
 
 ## Quickstart
 
-[Install rsim](#install), then run the [calendar example](examples/calendar.toml) from a checkout or save that one file as `examples/calendar.toml`. The model is scripted and the SQLite database is local. No API key is required.
+With Node.js 20 or newer, try rsim without installing it globally:
 
 ```sh
-rsim run examples/calendar.toml --pricing-source none --no-cache --out-dir target/calendar
+npx --yes @runtypelabs/rsim --version
 ```
 
-**Expect exit code `1`.** In `target/calendar/report.html`, compare **One appointment** with **Whole series**. Both confirm 10 AM, but the second also moves next week's appointment. A critical SQL check catches the extra change.
+From an empty directory, download and run the [calendar example](examples/calendar.toml). No Git checkout or API key is required. The model is scripted, and the SQLite database is local.
 
-For CI release decisions, [build from source](#build-from-source) or use a release newer than v0.6.5. The v0.6.5 binaries predate the [current release rules](CHANGELOG.md) and can exit `0` when a new build would abstain.
+```sh
+curl -fsSLo calendar.toml https://raw.githubusercontent.com/runtypelabs/rsim/v0.7.0/examples/calendar.toml
+npx --yes @runtypelabs/rsim run calendar.toml --pricing-source none --no-cache --out-dir target/calendar
+```
+
+In Windows PowerShell, use `curl.exe` and `npx.cmd`. If you [installed rsim already](#install), replace `npx --yes @runtypelabs/rsim` with `rsim`.
+
+**Expect exit code `1`.** Open `target/calendar/report.html` and compare **One appointment** with **Whole series**. Both confirm 10 AM, but the second also moves next week's appointment. A critical SQL check catches the extra change.
 
 ## Demo
 
@@ -477,6 +484,17 @@ Built-in fault injection covers `rate_limit429` and `error500` before a tool exe
 
 ## Install
 
+### npm (Node.js 20 or newer)
+
+Install the [public npm package](https://www.npmjs.com/package/@runtypelabs/rsim) on macOS, Linux, or Windows. No npm account or GitHub token is required.
+
+```sh
+npm install --global @runtypelabs/rsim
+rsim --version
+```
+
+The package selects a native binary for arm64 or x64 on macOS and Linux, or for x64 on Windows. To use a local build instead, set `RSIM_BINARY` to its path.
+
 ### Install script (macOS and Linux)
 
 ```sh
@@ -501,10 +519,6 @@ cd rsim
 cargo install --locked --path crates/rsim-cli
 rsim --version
 ```
-
-### Prebuilt npm package (GitHub Packages)
-
-The Node.js launcher (`@runtypelabs/rsim`, Node.js 20+) is available to authenticated GitHub Packages users. Use the native installers above for a token-free install. The launcher uses optional dependencies to select the native binary, or `RSIM_BINARY` to run a local build.
 
 ### Agent skill (`npx skills`)
 
