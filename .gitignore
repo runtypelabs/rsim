@@ -5,6 +5,7 @@ node_modules
 /packed
 /dist
 /scripts/__pycache__/
+/scripts/ci/__pycache__/
 /.claude/settings.local.json
 /.claude/worktrees/
 /junit.xml
