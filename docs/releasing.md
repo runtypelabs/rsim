@@ -15,10 +15,45 @@ Release because a token-created tag does not trigger a push workflow.
 takes the legacy tag-push path, which can publish to GitHub Packages and notify
 the downstream runner.
 
+## Maintain the Version Packages PR
+
+Add a [changeset](../.changeset/README.md) to PRs with release-worthy changes.
+The [Version Packages workflow](../.github/workflows/version-packages.yml) reads
+the latest `main` after each merge and opens or refreshes one ready-for-review
+PR named **Version Packages**. The largest pending bump wins. It updates the
+Cargo workspace version and corresponding lockfile entries, moves existing
+Unreleased notes and changesets into a new changelog section, and removes the
+consumed changesets. The npm packager reads the Cargo version; there is no
+separate npm version step.
+
+The workflow does nothing without pending changesets. If you retract the last
+changeset on main, close any stale Version Packages PR rather than merging it.
+Do not edit or push to the generated `automation/version-packages` branch.
+Update the changeset on main instead. The version workflow does not merge, tag,
+or publish anything. Merging the generated version PR hands off to the
+existing automatic Release workflow described above.
+
+### Set up the PR identity
+
+- For fully automatic PR checks, install a release GitHub App on **only
+  `runtypelabs/rsim`** with **Contents: Read and write** and **Pull requests:
+  Read and write** (plus the default metadata read access). Add the App ID and
+  private key as repository Actions secrets `RELEASE_APP_ID` and
+  `RELEASE_APP_PRIVATE_KEY`.
+- Without those secrets, the workflow uses the built-in `GITHUB_TOKEN`. In
+  **Settings → Actions → General** allow GitHub Actions to create pull requests.
+  GitHub holds checks from token-created PR events for approval; select
+  **Approve workflows to run** on the PR before merging. See the
+  [GitHub token trigger rules](https://docs.github.com/en/actions/concepts/security/github_token#when-github_token-triggers-workflow-runs).
+- To refresh the PR on demand, run **Version Packages** on `main` in Actions.
+  To check pending notes locally without modifying files, run
+  `python3 scripts/ci/rsim_version_packages.py` from the root (Python 3.11+).
+  It prints the proposed version, or nothing if no changesets are pending.
+
 ## Rehearse without publishing
 
-- [ ] Pick a new version in the workspace Cargo.toml, update the workspace
-  entries in Cargo.lock and move the relevant changelog notes under that version.
+- [ ] Use the generated **Version Packages** PR, or check that a manual release
+  changes the workspace Cargo.toml, matching Cargo.lock entries and CHANGELOG.md.
   Never replace an existing release.
 - [ ] Run `cargo xtask ci` and the [offline journeys](../CONTRIBUTING.md#verify-the-cli-as-a-user).
 - [ ] From Actions, run **Release** on the candidate branch with **dry_run**
