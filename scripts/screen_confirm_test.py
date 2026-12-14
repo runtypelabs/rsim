@@ -23,6 +23,35 @@ class Screening(unittest.TestCase):
     def evaluate(self):
         return sc.evaluate(self.plan, self.root)
 
+    def test_failed_diagnostic_fork_does_not_veto_confirmation(self):
+        self.plan["rules"] = [
+            dict(user_contains="Please review", reply="Closed."),
+            dict(system_contains="Escalate", user_contains="I need help:", reply="A specialist will follow up."),
+            dict(reply="Closed."),
+        ]
+        result = self.evaluate()
+        self.assertEqual(result["status"], "approved", result["reason"])
+        fork = result["work"]["fork"]
+        self.assertEqual(fork["exit"], 1)
+        self.assertTrue(fork["complete"])
+        self.assertIs(fork["passed"], False)
+        self.assertEqual(result["selection"]["finalists"], ["a", "b", "c"])
+        self.assertEqual(result["work"]["confirm"]["episodes"], 48)
+
+    def test_invalid_diagnostic_fork_stops_before_confirmation(self):
+        native = sc.run_native
+
+        def damaged(folder, args, ledger, calls):
+            rows, report = native(folder, args, ledger, calls)
+            if args[0] == "fork":
+                rows[0]["grade"]["status"] = "ungraded"
+            return rows, report
+
+        with patch.object(sc, "run_native", damaged):
+            result = self.evaluate()
+        self.assertEqual(result["status"], "abstained")
+        self.assertNotIn("confirm", result["work"])
+
     def test_selection_and_positive_control(self):
         result = self.evaluate()
         self.assertEqual(result["status"], "approved", result.get("reason"))

@@ -40,7 +40,7 @@ More trials on the same case measure variability, not broader coverage.
 
 ## Screen 20 prompts, confirm three
 
-From a checkout with Python 3.9+ and SQLite support:
+From a checkout on a POSIX system (Linux or macOS) with Python 3.9+ and SQLite support:
 
 ```sh
 cargo build --locked
@@ -83,6 +83,8 @@ Read `result.json` in the printed evidence directory alongside:
    a response **given the baseline prefix**. The winner might never reach it;
    the prefix itself may even satisfy a substring check. Agreement with a full
    trajectory doesn't establish correctness or predict full-run performance.
+   A graded failure (`work.fork.passed: false`, fork exit 1) is diagnostic only:
+   confirmation still runs. A replay error or missing grade stops the workflow.
 3. `confirm/spec.json` fixes the whole family, graders, horizon and superiority
    decision before one uncached full run. Check `confirm/report.json` and
    `episodes.jsonl`: 48 fresh trajectories; each finalist wins 12 pairs.

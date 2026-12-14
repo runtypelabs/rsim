@@ -215,8 +215,11 @@ def diagnose(folder, plan, rows, result):
     prompt = plan["prompts"][finalists[0]]
     (suffix,), _ = run_native(out, ["fork", pack, "--turn", "1", f"--system-prompt={prompt}", "--json"], ledger, 1)
     check_fork(case, suffix, parent, 1, False)
-    require(ledger["exit"] == 0 and ledger["calls"] == 1, "Conditional replay failed")
-    ledger.update(complete=True, candidate=finalists[0], scenario=case, passed=suffix["grade"]["passed"])
+    grade = suffix["grade"]
+    require(grade["status"] == "graded" and isinstance(grade["passed"], bool)
+            and ledger["exit"] == (0 if grade["passed"] else 1) and ledger["calls"] == 1,
+            "Conditional replay failed")
+    ledger.update(complete=True, candidate=finalists[0], scenario=case, passed=grade["passed"])
     full = [row for row in rows if row["variant_id"] == finalists[0] and row["scenario_id"] == case]
     cohort = usage([row for row in rows if row["variant_id"] in ["base", *finalists]])
     n = len(plan["development"])
