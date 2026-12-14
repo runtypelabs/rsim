@@ -25,12 +25,12 @@
 </p>
 
 <p align="center">
-  <em>Catching a silent workspace pause across 60 billing scenarios with <code>rsim run</code>, inspecting the failing SQLite diff with <code>jq</code>, and verifying the fix via <code>rsim fork</code>.</em>
+  <em>Catching a misbehaving agent (bad tool call) across 60 replayed conversations with <code>rsim run</code>, inspecting the failing SQLite diff with <code>jq</code>, and verifying the fix via <code>rsim fork</code>.</em>
 </p>
 
 ## Commands
 
-All 11 subcommands accept `--json` (JSON on stdout, diagnostics on stderr). Run `rsim <command> --help` for full flags.
+All commands accept `--json`. Run `rsim <command> --help` for full flags.
 
 | Command | Purpose |
 | --- | --- |
@@ -87,7 +87,7 @@ npx skills add runtypelabs/rsim@rsim          # current project
 npx skills add runtypelabs/rsim@rsim -g -y    # global, non-interactive
 ```
 
-Read the machine-first docs directly in this repository instead of guessing schemas or flags:
+Point your coding agent at these:
 - [`skills/rsim/SKILL.md`](skills/rsim/SKILL.md) — workflow selection, install check, and operating rules.
 - [`skills/rsim/references/spec-and-checks.md`](skills/rsim/references/spec-and-checks.md) — exact TOML schema, all 18 check kinds, and `exec` contracts.
 - [`skills/rsim/references/jq-and-recipes.md`](skills/rsim/references/jq-and-recipes.md) — copy-paste CLI workflows and `jq` queries.
@@ -96,7 +96,7 @@ Key conventions for automated runs:
 - Always preview cost and cluster count first with `rsim run <spec> --plan --json` (zero network calls).
 - Pass `--json` on any subcommand for machine-readable stdout (diagnostics go to stderr).
 - Set `RSIM_PRICING_SOURCE=none` (or `RSIM_OFFLINE=1`) for offline/mock runs to skip pricing catalog fetches.
-- For release gates, check `release.status == "approved"` in `report.json`—do not treat exit `0` without a requested decision as approval.
+- For release gates, check `release.status == "approved"` in `report.json`
 
 </details>
 
@@ -123,7 +123,6 @@ rsim --version
 
 Installs the SHA-256 verified binary to `~/.local/bin` (override with `RSIM_INSTALL_DIR`). Pin a version via `https://get.runtype.com/rsim/<version>/install.sh` (includes `SHA256SUMS` and `SHA256SUMS.minisig`).
 
-**Windows x64 binary:** Download `rsim-x86_64-pc-windows-msvc.exe` from [GitHub Releases](https://github.com/runtypelabs/rsim/releases/latest), verify against `SHA256SUMS`, and place it on `PATH` as `rsim.exe`.
 
 **Build from source:** Requires the pinned Rust toolchain in [`rust-toolchain.toml`](rust-toolchain.toml) via `rustup`:
 
@@ -133,17 +132,6 @@ cd rsim
 cargo install --locked --path crates/rsim-cli
 rsim --version
 ```
-
-### Run your first check offline
-
-Run the [calendar example](examples/calendar.toml) with no checkout or API key (using `npx` with Node.js 20+, or `rsim` directly if installed):
-
-```sh
-curl -fsSLo calendar.toml https://raw.githubusercontent.com/runtypelabs/rsim/v0.7.0/examples/calendar.toml
-npx --yes @runtypelabs/rsim run calendar.toml --pricing-source none --no-cache --out-dir target/calendar
-```
-
-Expect exit code `1`. Open `target/calendar/report.html` and compare **One appointment** with **Whole series**—both confirm 10 AM, but the second also moves next week's appointment, which a critical SQL check catches.
 
 ## Works with your stack
 
@@ -168,12 +156,6 @@ See [Integrating an existing agent](docs/integrating-an-agent.md) for per-episod
 
 ## CI exit codes & limitations
 
-Preview planned episodes, cache reuse, and estimated spend before calling any provider:
-
-```sh
-rsim run suite.toml --plan
-```
-
 | Exit | Meaning |
 | ---: | --- |
 | `0` | Clean execution. With a requested decision (`[decision]`, `--margin`, or `diff`), all candidates were approved (`release.status == "approved"`). Without a decision: every graded episode passed (single-variant `run`), or no candidate regressed or failed a critical check (multi-variant `run`, even if baseline failed or evidence is inconclusive). |
@@ -191,7 +173,7 @@ See [CI and release decisions](docs/ci-and-release-decisions.md) for the four co
 - **Fault injection scope.** Covers `rate_limit429`, `error500`, `prompt_injection`, and `advance_clock`; write-committed-but-response-lost failures are not built in.
 - **Local execution & sensitive outputs.** `cli_command`/`process_agent` targets, `exec` checks, and `wire_hook` scripts run locally, so review unfamiliar specs first. Keep `.rsim-out/`, `.simpack.json`, and `seeds.jsonl` out of source control.
 
-## Learning more
+## Learn more
 
 - **[15 worked live-model examples](examples/README.md)** — runnable specs with real captured outputs covering model swaps, tool schemas, prompt pruning, judge tuning, simulated users, CI gates, and hillclimbing.
 - **[CLI walkthroughs](docs/walkthroughs.md)** — annotated terminal sessions for `step-replay`, MITM branch diffs, stateful SQL tools (`dispatch.toml`), and small-run uncertainty (`showcase.toml`).
