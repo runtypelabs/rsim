@@ -346,6 +346,19 @@ def lessons(folder):
                     "Expected a critical veto despite the met rule")
         if name == "missing":
             require(evidence["missingness_downgraded"] and obs["missing"]["both"] == 20, "Missing grades ignored")
+    workflow = subprocess.run([sys.executable, "-B", ROOT / "scripts/screen_confirm.py",
+                               ROOT / "examples/screen-confirm.json", "--history", folder / "screen-confirm"],
+                              capture_output=True)
+    outcome = json.loads(workflow.stdout)
+    require(workflow.returncode == 0 and outcome["status"] == "approved", outcome["reason"])
+    require(outcome["selection"]["finalists"] == ["a", "b", "c"], "Unexpected development selection")
+    history = outcome["history"]
+    require(Path(history["path"]) == (folder / "screen-confirm/exposure.sqlite").resolve()
+            and not history["existed"] and history["prior_claims"] == 0 and not history["prior_confirmations"],
+            "Expected a fresh, isolated screening history")
+    require([outcome["work"][stage]["calls"] for stage in ("screen", "fork", "confirm")] == [126, 1, 96],
+            "Unexpected screening or confirmation work")
+    decisions["screen-confirm"] = outcome["status"]
     return decisions
 
 
