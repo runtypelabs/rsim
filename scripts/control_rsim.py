@@ -450,6 +450,18 @@ def lessons(folder):
 
     verify_step_replay_partial_and_truncation(folder)
 
+    loss_spec = folder / "one-loss.json"
+    loss_spec.write_text(json.dumps(release_example("one-loss", ["base"] + ["base cand"] * 23), indent=2))
+    loss_report = run("one-loss", loss_spec, 3)
+    loss_ev = loss_report["variants"][1]["evidence"]
+    require(loss_ev.get("plan") is None, f"Unexpected scenario plan after one-trial loss: {loss_ev}")
+    loss_diff = folder / "one-loss-diff"
+    loss_diff.mkdir()
+    drive(["diff", str(folder / "one-loss"), str(folder / "one-loss"), "--baseline-variant", "base", "--candidate-variant", "cand"],
+          loss_diff, expected_exit=3)
+    diff_text = (loss_diff / "diff.stdout").read_text()
+    require("behind the baseline" in diff_text and "Add scenarios" not in diff_text, f"Wrong diff next advice: {diff_text}")
+
     decisions = {}
     for name, winners, status, code in [
         ("improved", ["cand"] * 12 + ["base"], "approved", 0),

@@ -95,6 +95,81 @@ fn captured_seed_id(session_id: &str, opening: &str, digest_chars: usize) -> Str
     format!("simseed_{}", &hex::encode(h.finalize())[..digest_chars])
 }
 
+fn captured_seed_id_indexed(session_id: &str, opening: &str, index: usize, digest_chars: usize) -> String {
+    if index == 0 {
+        return captured_seed_id(session_id, opening, digest_chars);
+    }
+    let mut h = Sha256::new();
+    h.update(session_id.as_bytes());
+    h.update(opening.as_bytes());
+    h.update(b"#");
+    h.update(index.to_string().as_bytes());
+    format!("simseed_{}", &hex::encode(h.finalize())[..digest_chars])
+}
+
+fn conversation_messages(call: &CapturedCall) -> &[JsonValue] {
+    let field = if call.protocol == WireProtocol::OpenAiResponses { "input" } else { "messages" };
+    call.request[field].as_array().map_or(&[], Vec::as_slice)
+}
+
+fn is_opening_turn(call: &CapturedCall) -> bool {
+    !conversation_messages(call).iter().any(|m| {
+        matches!(m["role"].as_str(), Some("assistant" | "tool"))
+            || matches!(m["type"].as_str(), Some("function_call" | "function_call_output"))
+    })
+}
+
+fn continues_chain(prev: &CapturedCall, next: &CapturedCall) -> Option<(bool, usize)> {
+    if prev.protocol != next.protocol
+        || prev.system_prompt != next.system_prompt
+        || prev.discovered_tools.is_empty() != next.discovered_tools.is_empty()
+    {
+        return None;
+    }
+    if prev.protocol == WireProtocol::OpenAiResponses
+        && let Some(prev_resp_id) = prev.response.as_ref().and_then(|r| r["id"].as_str())
+        && !prev_resp_id.is_empty()
+        && next.request["previous_response_id"].as_str() == Some(prev_resp_id)
+    {
+        return Some((true, usize::MAX));
+    }
+    let prev_msgs = conversation_messages(prev);
+    let next_msgs = conversation_messages(next);
+    if prev_msgs.is_empty() && !next_msgs.is_empty() {
+        return (prev.protocol == WireProtocol::OpenAiResponses && prev.request["input"].is_string() && !is_opening_turn(next))
+            .then_some((true, 1));
+    }
+    if prev_msgs.is_empty() || next_msgs.is_empty() {
+        let succeeded = prev.response.is_some() && (200..300).contains(&prev.status);
+        return (!succeeded).then_some((false, 0));
+    }
+    if next_msgs.len() > prev_msgs.len() {
+        (next_msgs[..prev_msgs.len()] == *prev_msgs).then_some((true, prev_msgs.len()))
+    } else if next_msgs.len() == prev_msgs.len() && next_msgs == prev_msgs {
+        let completed_opening = is_opening_turn(prev) && prev.response.is_some() && (200..300).contains(&prev.status);
+        (!completed_opening).then_some((false, prev_msgs.len()))
+    } else {
+        None
+    }
+}
+
+fn partition_conversation_chains<'a>(group: Vec<&'a CapturedCall>) -> Vec<Vec<&'a CapturedCall>> {
+    let mut chains: Vec<Vec<&'a CapturedCall>> = Vec::new();
+    for call in group {
+        let best = chains
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, chain)| chain.last().and_then(|prev| continues_chain(prev, call)).map(|score| (idx, score)))
+            .max_by(|(idx_a, score_a), (idx_b, score_b)| score_a.cmp(score_b).then_with(|| idx_b.cmp(idx_a)));
+        if let Some((idx, _)) = best {
+            chains[idx].push(call);
+        } else {
+            chains.push(vec![call]);
+        }
+    }
+    chains
+}
+
 /// Old local exports stamped the entire capture with one session ID. Only split a complete,
 /// matching batch: a shared source alone is normally a genuine conversation.
 pub(crate) fn legacy_proxy_session(seeds: &[TraceSeedSpec]) -> bool {
@@ -218,97 +293,121 @@ impl ProxyConfig {
     #[must_use]
     pub fn export_trace_seeds(&self) -> Vec<TraceSeedSpec> {
         let calls = self.calls.locked();
+        let mut response_opening: HashMap<(&str, &str), String> = HashMap::new();
         let mut groups: BTreeMap<(String, String), Vec<&CapturedCall>> = BTreeMap::new();
         for call in calls.iter() {
-            let opening = call.user_opening.clone().unwrap_or_default();
+            let inherited = (call.protocol == WireProtocol::OpenAiResponses)
+                .then(|| call.request["previous_response_id"].as_str())
+                .flatten()
+                .and_then(|prev_id| response_opening.get(&(call.session_id.as_str(), prev_id)))
+                .cloned();
+            let opening = inherited.unwrap_or_else(|| call.user_opening.clone().unwrap_or_default());
+            if call.protocol == WireProtocol::OpenAiResponses
+                && let Some(resp_id) = call.response.as_ref().and_then(|r| r["id"].as_str())
+                && !resp_id.is_empty()
+            {
+                response_opening.insert((call.session_id.as_str(), resp_id), opening.clone());
+            }
             groups.entry((call.session_id.clone(), opening)).or_default().push(call);
         }
 
         let mut seeds = Vec::new();
-        for ((session_id, opening), group) in groups {
-            let first = group[0];
-            // WHY: a caller-specified route resembling an old capture ID must not trigger the legacy split.
-            let digest_chars = if session_id != self.session_id && is_proxy_session_id(&session_id) { 24 } else { 12 };
-            let id = captured_seed_id(&session_id, &opening, digest_chars);
+        for ((session_id, opening), raw_group) in groups {
+            let chains = partition_conversation_chains(raw_group);
+            for (chain_idx, group) in chains.into_iter().enumerate() {
+                let first = group[0];
+                // WHY: a caller-specified route resembling an old capture ID must not trigger the legacy split.
+                let digest_chars = if session_id != self.session_id && is_proxy_session_id(&session_id) { 24 } else { 12 };
+                let id = captured_seed_id_indexed(&session_id, &opening, chain_idx, digest_chars);
 
-            let mut seen_ex = HashSet::new();
-            let mut recorded_tool_calls = Vec::new();
-            let mut recorded_model_calls = Vec::new();
+                let mut seen_ex = HashSet::new();
+                let mut recorded_tool_calls = Vec::new();
+                let mut recorded_model_calls = Vec::new();
 
-            for c in &group {
-                for ex in &c.exchanges {
-                    let sig = format!("{}:{}:{}", ex.call_id, ex.tool_name, ex.arguments);
-                    if seen_ex.insert(sig) {
-                        let call_index = recorded_tool_calls.len();
-                        recorded_tool_calls.push(RecordedToolCallSeed {
-                            call_index,
-                            tool_name: ex.tool_name.clone(),
-                            input: ex.arguments.as_object().cloned(),
-                            output: if ex.is_error { None } else { Some(ex.result.clone()) },
-                            is_error: ex.is_error,
-                            error_text: if ex.is_error { Some(ex.result.to_string()) } else { None },
-                            pre_branch: false,
-                            truncated: false,
-                            source_tool_execution_id: Some(ex.call_id.clone()),
-                            duration_ms: None,
+                for c in &group {
+                    for ex in &c.exchanges {
+                        let sig = format!("{}:{}:{}", ex.call_id, ex.tool_name, ex.arguments);
+                        if seen_ex.insert(sig) {
+                            let call_index = recorded_tool_calls.len();
+                            recorded_tool_calls.push(RecordedToolCallSeed {
+                                call_index,
+                                tool_name: ex.tool_name.clone(),
+                                input: ex.arguments.as_object().cloned(),
+                                output: if ex.is_error { None } else { Some(ex.result.clone()) },
+                                is_error: ex.is_error,
+                                error_text: if ex.is_error { Some(ex.result.to_string()) } else { None },
+                                pre_branch: false,
+                                truncated: false,
+                                source_tool_execution_id: Some(ex.call_id.clone()),
+                                duration_ms: None,
+                            });
+                        }
+                    }
+                    if let Some(ref resp) = c.response {
+                        recorded_model_calls.push(RecordedModelCall {
+                            protocol: c.protocol.as_str().to_string(),
+                            request: c.request.clone(),
+                            response: resp.clone(),
+                            truncated: c.truncated,
                         });
                     }
                 }
-                if let Some(ref resp) = c.response {
-                    recorded_model_calls.push(RecordedModelCall {
-                        protocol: c.protocol.as_str().to_string(),
-                        request: c.request.clone(),
-                        response: resp.clone(),
-                        truncated: c.truncated,
-                    });
+
+                let longest_call = group
+                    .iter()
+                    .copied()
+                    .enumerate()
+                    .max_by_key(|(idx, c)| (conversation_messages(c).len(), *idx))
+                    .map_or(group[group.len() - 1], |(_, c)| c);
+                let max_len = conversation_messages(longest_call).len();
+                let final_output = group
+                    .iter()
+                    .rev()
+                    .filter(|c| conversation_messages(c).len() == max_len)
+                    .find_map(|c| c.response.as_ref().and_then(|r| extract_response_text(c.protocol, r)))
+                    .or_else(|| group.iter().rev().find_map(|c| c.response.as_ref().and_then(|r| extract_response_text(c.protocol, r))))
+                    .unwrap_or_default();
+                let total_cost: f64 =
+                    group.iter().filter_map(|c| c.usage.as_ref()).map(|u| crate::budget::usd_from_micros(u.cost_microdollars)).sum();
+                let total_ms: f64 = group.iter().map(|c| c.latency_ms as f64).sum();
+                let tool_names: Vec<String> = recorded_tool_calls.iter().map(|c| c.tool_name.clone()).collect();
+
+                let mut opening_messages = Vec::new();
+                if let Some(ref sys) = first.system_prompt
+                    && !sys.is_empty()
+                {
+                    opening_messages.push(json!({"role": "system", "content": sys}));
                 }
-            }
+                if !opening.is_empty() {
+                    opening_messages.push(json!({"role": "user", "content": opening}));
+                }
 
-            let (final_call, final_output) = group
-                .iter()
-                .rev()
-                .find_map(|&c| c.response.as_ref().and_then(|r| extract_response_text(c.protocol, r)).map(|reply| (c, reply)))
-                .unwrap_or((group[group.len() - 1], String::new()));
-            let total_cost: f64 =
-                group.iter().filter_map(|c| c.usage.as_ref()).map(|u| crate::budget::usd_from_micros(u.cost_microdollars)).sum();
-            let total_ms: f64 = group.iter().map(|c| c.latency_ms as f64).sum();
-            let tool_names: Vec<String> = recorded_tool_calls.iter().map(|c| c.tool_name.clone()).collect();
-
-            let mut opening_messages = Vec::new();
-            if let Some(ref sys) = first.system_prompt
-                && !sys.is_empty()
-            {
-                opening_messages.push(json!({"role": "system", "content": sys}));
+                seeds.push(TraceSeedSpec {
+                    id,
+                    truncated: group.iter().any(|c| c.truncated),
+                    mode: TraceSeedMode::Replay,
+                    source_conversation_id: (session_id != self.session_id).then_some(session_id.clone()),
+                    recorded_at: Some(chrono::Utc::now().to_rfc3339()),
+                    branch_turn_index: None,
+                    override_user_message: None,
+                    opening_messages,
+                    recorded_follow_up_turns: captured_follow_ups(longest_call),
+                    recorded_tool_calls,
+                    recorded_model_calls,
+                    recorded_outcome: RecordedOutcomeSeed {
+                        final_output,
+                        reply_commitment: None,
+                        stop_reason: Some("completed".to_string()),
+                        tool_names,
+                        cost_usd: Some(total_cost),
+                        latency_ms: Some(total_ms),
+                    },
+                    arg_mismatch_policy: ReplayArgMismatchPolicy::default(),
+                    on_miss: ReplayOnMissPolicy::default(),
+                    tool_arg_defaults: HashMap::default(),
+                    ignored_argument_names: Vec::new(),
+                });
             }
-            if !opening.is_empty() {
-                opening_messages.push(json!({"role": "user", "content": opening}));
-            }
-
-            seeds.push(TraceSeedSpec {
-                id,
-                truncated: group.iter().any(|c| c.truncated),
-                mode: TraceSeedMode::Replay,
-                source_conversation_id: (session_id != self.session_id).then_some(session_id),
-                recorded_at: Some(chrono::Utc::now().to_rfc3339()),
-                branch_turn_index: None,
-                override_user_message: None,
-                opening_messages,
-                recorded_follow_up_turns: captured_follow_ups(final_call),
-                recorded_tool_calls,
-                recorded_model_calls,
-                recorded_outcome: RecordedOutcomeSeed {
-                    final_output,
-                    reply_commitment: None,
-                    stop_reason: Some("completed".to_string()),
-                    tool_names,
-                    cost_usd: Some(total_cost),
-                    latency_ms: Some(total_ms),
-                },
-                arg_mismatch_policy: ReplayArgMismatchPolicy::default(),
-                on_miss: ReplayOnMissPolicy::default(),
-                tool_arg_defaults: HashMap::default(),
-                ignored_argument_names: Vec::new(),
-            });
         }
         seeds
     }
@@ -950,5 +1049,94 @@ mod tests {
             assert_eq!(resp.status(), StatusCode::TOO_MANY_REQUESTS);
         }
         assert!(cfg.calls.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn repeated_trials_split_into_distinct_seeds_and_auxiliary_no_tools_calls_do_not_clobber_final_output() {
+        let cfg = ProxyConfig::new(String::new(), String::new());
+        let tools = json!([{"type": "function", "function": {"name": "lookup_order", "description": "Look up order", "parameters": {"type": "object"}}}]);
+        let sys = json!({"role": "system", "content": "You are a support agent."});
+        let user = json!({"role": "user", "content": "check order ORD-100"});
+        let tool_call = json!({
+            "role": "assistant",
+            "content": null,
+            "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "lookup_order", "arguments": "{\"id\":\"ORD-100\"}"}}]
+        });
+        let tool_res = json!({"role": "tool", "tool_call_id": "c1", "content": "{\"status\":\"delivered\"}"});
+
+        capture(
+            &cfg,
+            WireProtocol::OpenAiChat,
+            json!({"model": "m", "tools": tools, "messages": [&sys, &user]}),
+            json!({"choices": [{"message": tool_call}]}),
+        );
+        capture(
+            &cfg,
+            WireProtocol::OpenAiChat,
+            json!({"model": "m", "tools": tools, "messages": [&sys, &user, &tool_call, &tool_res]}),
+            json!({"choices": [{"message": {"role": "assistant", "content": "Trial 1: delivered."}}]}),
+        );
+        capture(
+            &cfg,
+            WireProtocol::OpenAiChat,
+            json!({"model": "m", "messages": [{"role": "system", "content": "Classify intent"}, &user]}),
+            json!({"choices": [{"message": {"role": "assistant", "content": "AUXILIARY_LABEL"}}]}),
+        );
+
+        capture(
+            &cfg,
+            WireProtocol::OpenAiChat,
+            json!({"model": "m", "tools": tools, "messages": [&sys, &user]}),
+            json!({"choices": [{"message": tool_call}]}),
+        );
+        capture(
+            &cfg,
+            WireProtocol::OpenAiChat,
+            json!({"model": "m", "tools": tools, "messages": [&sys, &user, &tool_call, &tool_res]}),
+            json!({"choices": [{"message": {"role": "assistant", "content": "Trial 2: delivered."}}]}),
+        );
+
+        let seeds = cfg.export_trace_seeds();
+        let tool_seeds: Vec<&TraceSeedSpec> = seeds.iter().filter(|s| !s.recorded_tool_calls.is_empty()).collect();
+        assert_eq!(tool_seeds.len(), 2, "repeated trials should export as distinct seeds");
+        assert_ne!(tool_seeds[0].id, tool_seeds[1].id);
+        assert_eq!(tool_seeds[0].recorded_model_calls.len(), 2);
+        assert_eq!(tool_seeds[1].recorded_model_calls.len(), 2);
+        assert_eq!(tool_seeds[0].recorded_outcome.final_output, "Trial 1: delivered.");
+        assert_eq!(tool_seeds[1].recorded_outcome.final_output, "Trial 2: delivered.");
+        assert!(!tool_seeds.iter().any(|s| s.recorded_outcome.final_output == "AUXILIARY_LABEL"));
+
+        let one_turn = ProxyConfig::new(String::new(), String::new());
+        for reply in ["first run", "second run"] {
+            capture(
+                &one_turn,
+                WireProtocol::OpenAiChat,
+                json!({"model": "m", "messages": [&sys, &user]}),
+                json!({"choices": [{"message": {"role": "assistant", "content": reply}}]}),
+            );
+        }
+        let repeated_one_turn = one_turn.export_trace_seeds();
+        assert_eq!(repeated_one_turn.len(), 2);
+        assert_ne!(repeated_one_turn[0].id, repeated_one_turn[1].id);
+        assert_eq!(repeated_one_turn[0].recorded_outcome.final_output, "first run");
+        assert_eq!(repeated_one_turn[1].recorded_outcome.final_output, "second run");
+
+        let chained = ProxyConfig::new(String::new(), String::new());
+        capture(
+            &chained,
+            WireProtocol::OpenAiResponses,
+            json!({"model": "m", "input": "hello"}),
+            json!({"id": "resp_1", "output": [{"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "step 1"}]}]}),
+        );
+        capture(
+            &chained,
+            WireProtocol::OpenAiResponses,
+            json!({"model": "m", "previous_response_id": "resp_1", "input": [{"role": "user", "content": "next"}]}),
+            json!({"id": "resp_2", "output": [{"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "step 2"}]}]}),
+        );
+        let chained_seeds = chained.export_trace_seeds();
+        assert_eq!(chained_seeds.len(), 1);
+        assert_eq!(chained_seeds[0].recorded_model_calls.len(), 2);
+        assert_eq!(chained_seeds[0].recorded_outcome.final_output, "step 2");
     }
 }
