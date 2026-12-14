@@ -270,6 +270,97 @@ def release_example(name, winners):
     }
 
 
+def verify_step_replay_partial_and_truncation(folder):
+    import http.server
+    import threading
+
+    state = {"count": 0}
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, format, *args):
+            return
+
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length", "0"))
+            body = json.loads(self.rfile.read(length) or b"{}")
+            idx = state["count"]
+            state["count"] += 1
+            model = body.get("model", "")
+            if model == "error-model" and idx == 1:
+                status, payload = 500, {"error": {"message": "upstream failure"}}
+            elif model == "truncate-model" and idx == 1:
+                status, payload = 200, {
+                    "choices": [{"finish_reason": "length", "message": {"role": "assistant", "content": "cut"}}],
+                    "usage": {"prompt_tokens": 10, "completion_tokens": 5},
+                }
+            else:
+                status, payload = 200, {
+                    "choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": "OK"}}],
+                    "usage": {"prompt_tokens": 10, "completion_tokens": 5},
+                }
+            raw = json.dumps(payload).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        sr = folder / "step-replay-check"
+        sr.mkdir()
+        spec = sr / "spec.json"
+        seeds = sr / "seeds.json"
+        spec.write_text(json.dumps({
+            "name": "sr-check",
+            "world": {"tools": []},
+            "llm": {"kind": "open_ai", "base_url": f"http://127.0.0.1:{port}/v1", "api_key_env": "RSIM_TEST_KEY"},
+            "variants": [{"id": "base", "name": "base", "is_baseline": True, "model": "error-model", "system_prompt": "s"}],
+            "scenarios": [],
+        }))
+        call = {
+            "protocol": "openai_chat",
+            "request": {"model": "rec", "messages": [{"role": "user", "content": "hi"}]},
+            "response": {"choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": "OK"}}]},
+        }
+        seeds.write_text(json.dumps([
+            {"id": "s1", "sourceConversationId": "c1", "openingMessages": [{"role": "user", "content": "hi"}], "recordedModelCalls": [call]},
+            {"id": "s2", "sourceConversationId": "c2", "openingMessages": [{"role": "user", "content": "hi"}], "recordedModelCalls": [call]},
+        ]))
+        env = {**os.environ, "NO_PROXY": "127.0.0.1", "RSIM_PRICING_SOURCE": "none", "RSIM_TEST_KEY": "sk-test"}
+        env.pop("RSIM_OFFLINE", None)
+
+        err_out = sr / "err.json"
+        err_proc = subprocess.run(
+            [str(BINARY), "step-replay", str(spec), "--seeds", str(seeds), "--model", "error-model", "--margin", "0.1", "--out", str(err_out)],
+            capture_output=True, text=True, env=env, cwd=ROOT, check=False,
+        )
+        require(err_proc.returncode == 2, f"Expected exit 2 on step-replay upstream error, got {err_proc.returncode}: {err_proc.stderr}")
+        require("insufficient evidence" not in err_proc.stdout, f"Contradictory summary on exit 2: {err_proc.stdout}")
+        require("upstream failure" in err_proc.stdout, f"Missing request error explanation on stdout: {err_proc.stdout}")
+        partial = json.loads(err_out.read_text())
+        require(partial["calls_compared"] == 1 and partial["request_errors"] == 1 and partial["steps"][1]["status"] == "request_failed",
+                f"Wrong partial step-replay report: {partial}")
+
+        state["count"] = 0
+        trunc_out = sr / "trunc.json"
+        trunc_proc = subprocess.run(
+            [str(BINARY), "step-replay", str(spec), "--seeds", str(seeds), "--model", "truncate-model", "--margin", "0.1", "--out", str(trunc_out)],
+            capture_output=True, text=True, env=env, cwd=ROOT, check=False,
+        )
+        require(trunc_proc.returncode == 3, f"Expected exit 3 on truncated step-replay reply, got {trunc_proc.returncode}: {trunc_proc.stderr}")
+        require("insufficient evidence" in trunc_proc.stdout, f"Missing insufficient evidence on exit 3: {trunc_proc.stdout}")
+        trunc = json.loads(trunc_out.read_text())
+        require(trunc["calls_skipped"] == 1 and trunc["invalid_candidate_responses"] == 0 and trunc["steps"][1]["status"] == "skipped",
+                f"Wrong truncated step-replay report: {trunc}")
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
 def lessons(folder):
     def run(name, spec, code):
         out = folder / name
@@ -350,6 +441,14 @@ def lessons(folder):
     failed_map = {row["variant_id"]: row["failed_checks"] for row in nested_receipt["rows"]}
     require(failed_map == {"exact": [], "substring": ["all(no_refund_policy) > tool_not_called(refund)"]},
             f"Wrong nested regrade failed_checks: {failed_map}")
+
+    cold_plan = folder / "cold-plan"
+    cold_plan.mkdir()
+    drive(["run", "examples/showcase.toml", "--plan", "--out-dir", str(cold_plan / "out"), "--pricing-source", "none"], cold_plan)
+    require("no matching cached trials to estimate fresh token counts from" in (cold_plan / "run.stdout").read_text(),
+            "Wrong cold --plan spend unknown wording")
+
+    verify_step_replay_partial_and_truncation(folder)
 
     decisions = {}
     for name, winners, status, code in [

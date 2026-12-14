@@ -21,7 +21,7 @@ use crate::pack::{EpisodeRecord, SimPack};
 use crate::prefix_reuse::{PrefixReuseDecision, plan_causal_prefix_reuse};
 use crate::rate_limit::RateLimitTelemetry;
 use crate::repair::{RegradeServices, RepairBatch};
-use crate::spec::{RunSpec, SearchStrategy, TargetSpec, VariantSpec, WorldSpec, budget_microusd, content_hash};
+use crate::spec::{RunSpec, SearchStrategy, TargetSpec, VariantSpec, WorldSpec, budget_microusd};
 use crate::stats::{
     MIN_INDEPENDENT_SCENARIOS_FOR_VERDICT, NextStepRecommendation, VariantComparison, percentile_u64, select_next_step,
     should_prune_candidate_clustered_with_looks,
@@ -540,6 +540,7 @@ pub async fn execute_run_observed(
         .with_model_pricing(spec.model_pricing.clone())
         .with_catalog_pricing(spec.catalog_pricing.clone());
     llm.run_budget = crate::budget::RunBudgetSignal::new(cancel.clone());
+    llm.retry_timeouts = !require_settlement;
     let inference = inference.map(|grant| crate::inference::InferenceClient::bind(grant, &llm, cancel.clone(), spec.llm_timeout()));
     if llm.is_live() {
         llm.inference = inference.clone();
@@ -550,6 +551,9 @@ pub async fn execute_run_observed(
     }
     let llm = Arc::new(llm);
     let mut judge = JudgeEngine::for_spec(&opts.output_dir, spec, &baseline.model)?;
+    if require_settlement {
+        judge.disable_timeout_retries();
+    }
     if verdicts == VerdictCache::RunLocalRubrics {
         judge.enable_run_cache();
     }
@@ -819,6 +823,8 @@ pub async fn execute_run_observed(
                 {
                     cached.run_id = run_id.clone();
                     cached.episode_id = format!("ep_{}", &Uuid::new_v4().simple().to_string()[..12]);
+                    cached.variant_id = variant.id.clone();
+                    cached.variant_name = variant.name.clone();
                     cached.cost_usd = 0.0;
                     cached.judge_cost_usd = 0.0;
                     cached.simulator_cost_usd = 0.0;
@@ -973,7 +979,7 @@ pub async fn execute_run_observed(
                 let shared_entity_guards = entity_guards[item.variant_idx].clone();
                 let cache_scope = Some(derive_cache_scope_key(
                     variant_c.agent_version.as_deref().unwrap_or(&variant_c.id),
-                    &content_hash(&variant_c),
+                    &variant_c.execution_hash(),
                     scenario_c.trace_seed.as_ref().and_then(|t| t.source_conversation_id.as_deref()),
                     None,
                     None,

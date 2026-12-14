@@ -648,7 +648,11 @@ impl StepReplayArgs {
         } else {
             print_step_replay(&report);
         }
-        if report.invalid_candidate_responses > 0 || report.invalid_baseline_responses > 0 || report.validator_errors > 0 {
+        if report.request_errors > 0
+            || report.invalid_candidate_responses > 0
+            || report.invalid_baseline_responses > 0
+            || report.validator_errors > 0
+        {
             return Ok(ExitCode::from(2));
         }
         if report.calls_compared == 0 || report.calls_skipped > 0 || !report.seeds_without_model_calls.is_empty() {
@@ -714,6 +718,31 @@ fn print_step_replay(report: &step_replay::Report) {
             candidate * 100.0,
             baseline * 100.0
         );
+    }
+    let invalid = report.invalid_candidate_responses + report.invalid_baseline_responses;
+    if report.request_errors > 0 || invalid > 0 || report.validator_errors > 0 {
+        println!(
+            "  error: {} request error(s), {} invalid response(s), {} validator error(s) (partial report; exit 2)",
+            report.request_errors, invalid, report.validator_errors
+        );
+        let request_reasons: Vec<&str> = report.steps.iter().filter_map(step_replay::Step::request_error_reason).collect();
+        for reason in request_reasons.iter().take(5) {
+            println!("    - {reason}");
+        }
+        if request_reasons.len() > 5 {
+            println!("    - ... and {} more request error(s)", request_reasons.len() - 5);
+        }
+        let invalid_reasons: Vec<(&str, usize, &str)> = report
+            .steps
+            .iter()
+            .filter_map(|step| step.invalid_response_reason().map(|reason| (step.seed_id.as_str(), step.call_index, reason)))
+            .collect();
+        for (seed_id, call_index, reason) in invalid_reasons.iter().take(5) {
+            println!("    - invalid response: seed {seed_id}, call {call_index}: {reason}");
+        }
+        if invalid_reasons.len() > 5 {
+            println!("    - ... and {} more invalid response(s)", invalid_reasons.len() - 5);
+        }
     }
     if let Some(ref ev) = report.evidence {
         println!("  {}", evidence_line(ev));

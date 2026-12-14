@@ -87,6 +87,24 @@ pub struct Step {
     result: StepResult,
 }
 
+impl Step {
+    #[must_use]
+    pub fn request_error_reason(&self) -> Option<&str> {
+        match &self.result {
+            StepResult::RequestFailed { reason, .. } => Some(reason.as_str()),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub fn invalid_response_reason(&self) -> Option<&str> {
+        match &self.result {
+            StepResult::InvalidCandidate { reason, .. } | StepResult::InvalidBaseline { reason, .. } => Some(reason.as_str()),
+            _ => None,
+        }
+    }
+}
+
 debug_fields!(Step, call_index);
 
 #[derive(Serialize)]
@@ -100,6 +118,11 @@ enum StepResult {
         recorded: Action,
     },
     InvalidBaseline {
+        reason: String,
+        recorded: Action,
+    },
+    RequestFailed {
+        role: String,
         reason: String,
         recorded: Action,
     },
@@ -137,6 +160,8 @@ pub struct Report {
     pub calls_skipped: usize,
     pub invalid_candidate_responses: usize,
     pub invalid_baseline_responses: usize,
+    #[serde(default, skip_serializing_if = "is_zero_usize")]
+    pub request_errors: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unstable_steps: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -178,64 +203,94 @@ fn action(protocol: WireProtocol, body: &Value) -> Result<Action> {
     Ok(action_with_text(protocol, body)?.0)
 }
 
+enum ActionParseError {
+    Truncated(String),
+    Invalid(anyhow::Error),
+}
+
 fn action_with_text(protocol: WireProtocol, body: &Value) -> Result<(Action, Option<String>)> {
+    parse_action_with_text(protocol, body).map_err(|err| match err {
+        ActionParseError::Truncated(reason) => anyhow!("incomplete response: {reason}"),
+        ActionParseError::Invalid(err) => err,
+    })
+}
+
+fn parse_action_with_text(protocol: WireProtocol, body: &Value) -> std::result::Result<(Action, Option<String>), ActionParseError> {
     let mut calls = Vec::new();
     let mut texts = Vec::new();
     match protocol {
         WireProtocol::OpenAiChat => {
-            let choices = body["choices"].as_array().context("missing choices")?;
-            ensure!(choices.len() == 1, "expected exactly one choice");
+            let choices = body["choices"].as_array().context("missing choices").map_err(ActionParseError::Invalid)?;
+            if choices.len() != 1 {
+                return Err(ActionParseError::Invalid(anyhow!("expected exactly one choice")));
+            }
             let choice = &choices[0];
-            ensure!(!matches!(choice["finish_reason"].as_str(), Some("length" | "content_filter")), "incomplete choice");
+            if let Some(reason @ ("length" | "content_filter")) = choice["finish_reason"].as_str() {
+                return Err(ActionParseError::Truncated(format!("finish_reason={reason}")));
+            }
             let msg = &choice["message"];
-            ensure!(msg["role"] == "assistant", "missing assistant response");
+            if msg["role"] != "assistant" {
+                return Err(ActionParseError::Invalid(anyhow!("missing assistant response")));
+            }
             if let Some(list) = msg["tool_calls"].as_array() {
                 for c in list {
-                    ensure!(c["type"] == "function", "unsupported tool call type");
-                    calls.push(parse_call(c.pointer("/function/name"), c.pointer("/function/arguments"))?);
+                    if c["type"] != "function" {
+                        return Err(ActionParseError::Invalid(anyhow!("unsupported tool call type")));
+                    }
+                    calls.push(
+                        parse_call(c.pointer("/function/name"), c.pointer("/function/arguments")).map_err(ActionParseError::Invalid)?,
+                    );
                 }
             }
             if let Some(f) = msg.get("function_call").filter(|v| !v.is_null()) {
-                calls.push(parse_call(f.get("name"), f.get("arguments"))?);
+                calls.push(parse_call(f.get("name"), f.get("arguments")).map_err(ActionParseError::Invalid)?);
             }
             if let Some(text) = msg["content"].as_str() {
                 texts.push(text);
             }
         }
         WireProtocol::AnthropicMessages => {
-            ensure!(
-                !matches!(body["stop_reason"].as_str(), Some("max_tokens" | "pause_turn" | "model_context_window_exceeded")),
-                "incomplete message"
-            );
-            for block in body["content"].as_array().context("missing message content")? {
+            if let Some(reason @ ("max_tokens" | "pause_turn" | "model_context_window_exceeded")) = body["stop_reason"].as_str() {
+                return Err(ActionParseError::Truncated(format!("stop_reason={reason}")));
+            }
+            for block in body["content"].as_array().context("missing message content").map_err(ActionParseError::Invalid)? {
                 match block["type"].as_str() {
-                    Some("tool_use") => calls.push(parse_call(block.get("name"), block.get("input"))?),
-                    Some("text") => texts.push(block["text"].as_str().context("missing text")?),
+                    Some("tool_use") => calls.push(parse_call(block.get("name"), block.get("input")).map_err(ActionParseError::Invalid)?),
+                    Some("text") => texts.push(block["text"].as_str().context("missing text").map_err(ActionParseError::Invalid)?),
                     Some("thinking" | "redacted_thinking") => {}
-                    _ => bail!("unsupported response block"),
+                    _ => return Err(ActionParseError::Invalid(anyhow!("unsupported response block"))),
                 }
             }
         }
         WireProtocol::OpenAiResponses => {
-            ensure!(body["status"].is_null() || body["status"] == "completed", "incomplete response");
-            for item in body["output"].as_array().context("missing response output")? {
+            if !body["status"].is_null() && body["status"] != "completed" {
+                let status = body["status"].as_str().unwrap_or("incomplete");
+                return Err(ActionParseError::Truncated(format!("status={status}")));
+            }
+            for item in body["output"].as_array().context("missing response output").map_err(ActionParseError::Invalid)? {
                 match item["type"].as_str() {
-                    Some("function_call") => calls.push(parse_call(item.get("name"), item.get("arguments"))?),
+                    Some("function_call") => {
+                        calls.push(parse_call(item.get("name"), item.get("arguments")).map_err(ActionParseError::Invalid)?)
+                    }
                     Some("message") if item["role"] == "assistant" => {
-                        for block in item["content"].as_array().context("missing output content")? {
-                            ensure!(block["type"] == "output_text", "unsupported output content");
-                            texts.push(block["text"].as_str().context("missing output text")?);
+                        for block in item["content"].as_array().context("missing output content").map_err(ActionParseError::Invalid)? {
+                            if block["type"] != "output_text" {
+                                return Err(ActionParseError::Invalid(anyhow!("unsupported output content")));
+                            }
+                            texts.push(block["text"].as_str().context("missing output text").map_err(ActionParseError::Invalid)?);
                         }
                     }
                     Some("reasoning") => {}
-                    _ => bail!("unsupported response item"),
+                    _ => return Err(ActionParseError::Invalid(anyhow!("unsupported response item"))),
                 }
             }
         }
     }
     let text = texts.concat();
     if calls.is_empty() {
-        ensure!(!text.is_empty(), "no comparable next action");
+        if text.is_empty() {
+            return Err(ActionParseError::Invalid(anyhow!("no comparable next action")));
+        }
         Ok((Action::Reply { text }, None))
     } else {
         let companion = (!text.is_empty()).then_some(text);
@@ -697,18 +752,37 @@ impl<'a> StepRun<'a> {
                 let nonce = ((crate::count_u64(acc.report.calls_discovered) - 1) << 32)
                     ^ (crate::count_u64(draw_index) << 1)
                     ^ crate::count_u64(arm_index);
-                let response = send_once(&self.llm, protocol, &request, nonce)
-                    .await
-                    .with_context(|| format!("{role} request failed: seed {}, call {}", seed.id, idx))?;
-                ensure!(!response.rate_limited, "{role} rate limited: seed {}, call {}", seed.id, idx);
+                let response = match send_once(&self.llm, protocol, &request, nonce).await {
+                    Ok(response) if response.rate_limited => {
+                        acc.report.request_errors += 1;
+                        return Ok(Err(StepResult::RequestFailed {
+                            role: role.to_string(),
+                            reason: format!("{role} rate limited: seed {}, call {}", seed.id, idx),
+                            recorded,
+                        }));
+                    }
+                    Ok(response) => response,
+                    Err(err) => {
+                        acc.report.request_errors += 1;
+                        return Ok(Err(StepResult::RequestFailed {
+                            role: role.to_string(),
+                            reason: format!("{role} request failed: seed {}, call {}: {err:#}", seed.id, idx),
+                            recorded,
+                        }));
+                    }
+                };
                 acc.spend.add(response.usage.cost_microdollars);
-                let (act, companion) = match action_with_text(protocol, &response.body) {
+                let (act, companion) = match parse_action_with_text(protocol, &response.body) {
                     Ok(pair) => pair,
-                    Err(e) if baseline => {
+                    Err(ActionParseError::Truncated(reason)) => {
+                        acc.report.calls_skipped += 1;
+                        return Ok(Err(StepResult::Skipped { reason: format!("{role} reply truncated ({reason})") }));
+                    }
+                    Err(ActionParseError::Invalid(e)) if baseline => {
                         acc.report.invalid_baseline_responses += 1;
                         return Ok(Err(StepResult::InvalidBaseline { reason: e.to_string(), recorded }));
                     }
-                    Err(e) => {
+                    Err(ActionParseError::Invalid(e)) => {
                         acc.report.invalid_candidate_responses += 1;
                         return Ok(Err(StepResult::InvalidCandidate { reason: e.to_string(), recorded }));
                     }
@@ -923,6 +997,9 @@ impl StepAccumulator {
         }
         if let Some(margin) = opts.margin
             && report.validator_errors == 0
+            && report.request_errors == 0
+            && report.invalid_candidate_responses == 0
+            && report.invalid_baseline_responses == 0
             && !cand_obs.is_empty()
         {
             let contract = Contract::new(Some(margin), 1);
@@ -932,13 +1009,10 @@ impl StepAccumulator {
                 evidence.step_agreement_only();
             }
             if let Some(evidence) = &mut report.evidence
-                && (report.calls_skipped > 0
-                    || !report.seeds_without_model_calls.is_empty()
-                    || report.invalid_candidate_responses > 0
-                    || report.invalid_baseline_responses > 0)
+                && (report.calls_skipped > 0 || !report.seeds_without_model_calls.is_empty())
             {
                 evidence.release.supported = false;
-                evidence.withhold("incomplete replay or invalid response");
+                evidence.withhold("incomplete replay coverage");
             }
         }
         report.cost_usd = crate::budget::usd_from_micros(spend.run);

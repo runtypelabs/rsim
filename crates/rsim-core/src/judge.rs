@@ -170,6 +170,12 @@ impl JudgeEngine {
         Ok(JudgeConfig { model: judge_model.unwrap_or(default_model).to_owned(), allow_offline_heuristic: offline, ..Default::default() })
     }
 
+    pub(crate) fn disable_timeout_retries(&mut self) {
+        if let Some(llm) = &mut self.dedicated_llm {
+            llm.retry_timeouts = false;
+        }
+    }
+
     pub fn open_with_config(base_dir: &Path, config: JudgeConfig, dedicated_llm: Option<LlmBackend>) -> Self {
         let cache_dir = base_dir.join("judge-cache");
         let _ = std::fs::create_dir_all(&cache_dir);

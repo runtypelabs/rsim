@@ -140,6 +140,7 @@ and still fail its outcome check. The CLI suite also covers a warm cache, a
 
 `fork --pricing-file` supplements older packs. New packs retain the catalog prices for their decision checks.
 `regrade` accepts `PricingArgs` (`--pricing-file`, `--pricing-source`, `--no-pricing-fetch`), warns in `--plan` when a live decision model has no local pricing, labels `--budget` as a configured cap rather than a spend estimate, and records failing child check paths on combinator checks (`all`/`any`/`not`) in receipt `failed_checks`.
+`step-replay` records per-step upstream failures (`request_errors`, `status = "request_failed"`) so partial reports are still written to `--out` before exiting `2`, suppresses contradictory `"insufficient evidence"` output whenever exiting `2`, and treats truncated replies (`length`/`max_tokens`/`incomplete`) as `skipped` (`calls_skipped`, exit `3`).
 
 ## Gotchas
 

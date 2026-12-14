@@ -103,3 +103,134 @@ fn truncated_coverage_or_budget_limited_draws_cannot_pass() {
     assert!(report.get("step_flip_rate").is_none());
     assert!(report["cost_usd"].as_f64().unwrap() > 0.0);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn step_replay_writes_partial_report_on_upstream_error_and_handles_truncation_consistently() {
+    use axum::{Json, Router, http::StatusCode, routing::post};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    let hits = Arc::new(AtomicUsize::new(0));
+    let hits_c = Arc::clone(&hits);
+    let app = Router::new().route(
+        "/v1/chat/completions",
+        post(move |Json(body): Json<Value>| {
+            let hits = Arc::clone(&hits_c);
+            async move {
+                let n = hits.fetch_add(1, Ordering::SeqCst);
+                let model = body["model"].as_str().unwrap_or("");
+                if model == "truncate-model" && n == 1 {
+                    return (
+                        StatusCode::OK,
+                        Json(json!({
+                            "choices": [{"finish_reason": "length", "message": {"role": "assistant", "content": "cut off"}}],
+                            "usage": {"prompt_tokens": 10, "completion_tokens": 10}
+                        })),
+                    );
+                }
+                if model == "error-model" && n == 1 {
+                    return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": {"message": "upstream boom"}})));
+                }
+                (
+                    StatusCode::OK,
+                    Json(json!({
+                        "choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": RECORDED}}],
+                        "usage": {"prompt_tokens": 10, "completion_tokens": 5}
+                    })),
+                )
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base_url = format!("http://{}/v1", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+
+    let dir = std::env::temp_dir().join(format!("rsim-step-partial-{}", uuid::Uuid::new_v4()));
+    fs::create_dir_all(&dir).unwrap();
+    let spec = json!({
+        "name": "partial-step-replay",
+        "world": {"tools": []},
+        "llm": {"kind": "open_ai", "base_url": base_url, "api_key_env": "RSIM_TEST_KEY"},
+        "variants": [{"id": "base", "name": "base", "is_baseline": true, "model": "error-model", "system_prompt": "s"}],
+        "scenarios": []
+    });
+    let call = json!({
+        "protocol": "openai_chat",
+        "request": {"model": "rec", "messages": [{"role": "user", "content": "go"}]},
+        "response": {"choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": RECORDED}}]}
+    });
+    let seeds = json!([
+        {"id": "s1", "sourceConversationId": "c1", "openingMessages": [{"role": "user", "content": "go"}], "recordedModelCalls": [call]},
+        {"id": "s2", "sourceConversationId": "c2", "openingMessages": [{"role": "user", "content": "go"}], "recordedModelCalls": [call]}
+    ]);
+    let spec_path = dir.join("spec.json");
+    let seeds_path = dir.join("seeds.json");
+    fs::write(&spec_path, spec.to_string()).unwrap();
+    fs::write(&seeds_path, seeds.to_string()).unwrap();
+
+    let out_err = dir.join("partial-err.json");
+    let err_run = Command::new(env!("CARGO_BIN_EXE_rsim"))
+        .env("NO_PROXY", "127.0.0.1")
+        .env("RSIM_PRICING_SOURCE", "none")
+        .env("RSIM_TEST_KEY", "sk-test")
+        .args([
+            "step-replay",
+            spec_path.to_str().unwrap(),
+            "--seeds",
+            seeds_path.to_str().unwrap(),
+            "--model",
+            "error-model",
+            "--margin",
+            "0.1",
+            "--out",
+            out_err.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(err_run.status.code(), Some(2), "{err_run:?}");
+    let err_stdout = String::from_utf8_lossy(&err_run.stdout);
+    assert!(!err_stdout.contains("insufficient evidence"), "{err_stdout}");
+    assert!(err_stdout.contains("request error"), "{err_stdout}");
+    assert!(err_stdout.contains("upstream boom"), "{err_stdout}");
+    let partial: Value = serde_json::from_str(&fs::read_to_string(&out_err).unwrap()).unwrap();
+    assert_eq!(partial["calls_compared"], 1);
+    assert_eq!(partial["request_errors"], 1);
+    assert_eq!(partial["steps"][1]["status"], "request_failed");
+    assert!(partial["evidence"].is_null());
+
+    hits.store(0, Ordering::SeqCst);
+    let out_trunc = dir.join("partial-trunc.json");
+    let trunc_run = Command::new(env!("CARGO_BIN_EXE_rsim"))
+        .env("NO_PROXY", "127.0.0.1")
+        .env("RSIM_PRICING_SOURCE", "none")
+        .env("RSIM_TEST_KEY", "sk-test")
+        .args([
+            "step-replay",
+            spec_path.to_str().unwrap(),
+            "--seeds",
+            seeds_path.to_str().unwrap(),
+            "--model",
+            "truncate-model",
+            "--margin",
+            "0.1",
+            "--out",
+            out_trunc.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(trunc_run.status.code(), Some(3), "{trunc_run:?}");
+    let trunc_stdout = String::from_utf8_lossy(&trunc_run.stdout);
+    assert!(trunc_stdout.contains("insufficient evidence"), "{trunc_stdout}");
+    let trunc_report: Value = serde_json::from_str(&fs::read_to_string(&out_trunc).unwrap()).unwrap();
+    assert_eq!(trunc_report["calls_compared"], 1);
+    assert_eq!(trunc_report["calls_skipped"], 1);
+    assert_eq!(trunc_report["invalid_candidate_responses"], 0);
+    assert_eq!(trunc_report["steps"][1]["status"], "skipped");
+
+    server.abort();
+    let _ = fs::remove_dir_all(dir);
+}

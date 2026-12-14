@@ -35,24 +35,48 @@ pub(crate) fn search_only(spec: &RunSpec, unverified_inputs: bool) -> bool {
 
 impl CacheKeys {
     pub(crate) fn new(spec: &RunSpec, judge: &JudgeConfig, search: bool) -> Self {
-        // Everything a generation depends on besides the variant and scenario; the two keys differ in which world hash they see.
+        let target_is_native = spec.target.is_native();
+        let llm_pricing_for = |model: &str| {
+            spec.model_pricing.get(model).copied().or_else(|| crate::pricing::lookup_catalog_pricing(&spec.catalog_pricing, model))
+        };
+        let decision_pricing_for = |model: &str| {
+            crate::pricing::lookup_catalog_pricing(&spec.model_pricing, model)
+                .or_else(|| crate::pricing::lookup_catalog_pricing(&spec.catalog_pricing, model))
+        };
         let generation_hash = |version: &str, world: String| {
+            let external_pricing = (!target_is_native).then_some((&spec.model_pricing, &spec.catalog_pricing));
             content_hash(&(
                 version,
                 world,
                 &spec.llm,
-                &spec.model_pricing,
-                &spec.catalog_pricing,
+                external_pricing,
                 spec.episode_budget_usd,
                 spec.turn_timeout(),
                 spec.llm_timeout(),
                 spec.target.code_fingerprint(None),
             ))
         };
-        let gen_common = generation_hash(if search { "gen-v3-search" } else { "gen-v3-fixed" }, spec.world_hash());
-        let prefix_common = generation_hash(if search { "prefix-v2-search" } else { "prefix-v2-fixed" }, spec.world.surface_hash());
+        let gen_common = generation_hash(if search { "gen-v4-search" } else { "gen-v4-fixed" }, spec.world_hash());
+        let prefix_common = generation_hash(if search { "prefix-v3-search" } else { "prefix-v3-fixed" }, spec.world.surface_hash());
         let guards_decision_digest = content_hash(&(&spec.decision_llm, &spec.decision_model));
-        let common = content_hash(&("v9", &gen_common, &spec.judge_llm, &spec.decision_llm, &spec.decision_model, judge));
+        let judge_pricing = llm_pricing_for(&judge.model);
+        let default_decision_pricing = spec.decision_model.as_deref().map(&decision_pricing_for);
+        let common = content_hash(&(
+            "v10",
+            &gen_common,
+            &spec.judge_llm,
+            &spec.decision_llm,
+            &spec.decision_model,
+            judge,
+            judge_pricing,
+            default_decision_pricing,
+        ));
+        let llm_override_model = match &spec.llm {
+            crate::spec::LlmSpec::Google { model_override, .. } | crate::spec::LlmSpec::CloudflareAi { model_override, .. } => {
+                model_override.as_deref()
+            }
+            _ => None,
+        };
         let variants = spec
             .variants
             .iter()
@@ -60,12 +84,42 @@ impl CacheKeys {
                 let eligible = !spec.shared_entity_guards && v.mutation.wire_hook.is_none();
                 let has_semantic_guard =
                     v.guards.iter().any(|g| g.is_active() && matches!(g.rule, crate::guards::GuardRule::SemanticPredicate { .. }));
+                let mut variant_models = std::collections::BTreeSet::new();
+                variant_models.insert(v.effective_model(&spec.llm));
+                if let Some(m) = llm_override_model {
+                    variant_models.insert(m.to_string());
+                }
+                if let Some(m) = &v.mutation.model_override {
+                    variant_models.insert(m.clone());
+                }
+                for mapped in v.mutation.model_map.values() {
+                    variant_models.insert(mapped.clone());
+                }
+                let mut guard_models = std::collections::BTreeSet::new();
+                for g in v.guards.iter().filter(|g| g.is_active()) {
+                    if let crate::guards::GuardRule::SemanticPredicate { model, provider, .. } = &g.rule {
+                        let resolved = model
+                            .as_deref()
+                            .or(spec.decision_model.as_deref())
+                            .or_else(|| {
+                                provider.as_ref().or(spec.decision_llm.as_ref()).map(crate::decision::DecisionProviderSpec::default_model)
+                            })
+                            .unwrap_or(crate::decision::DEFAULT_OPENAI_DECISION_MODEL);
+                        guard_models.insert(resolved.to_string());
+                    }
+                }
+                let surface_prices: std::collections::BTreeMap<&str, Option<crate::llm::ModelPricing>> =
+                    variant_models.iter().map(|m| (m.as_str(), llm_pricing_for(m))).collect();
+                let guard_prices: std::collections::BTreeMap<&str, Option<crate::llm::ModelPricing>> =
+                    guard_models.iter().map(|m| (m.as_str(), decision_pricing_for(m))).collect();
+                let exec_hash = v.execution_hash();
                 let hash = if has_semantic_guard {
-                    content_hash(&(serde_json::json!(v), &spec.decision_llm, &spec.decision_model))
+                    content_hash(&(&exec_hash, &surface_prices, &guard_prices, &spec.decision_llm, &spec.decision_model))
                 } else {
-                    content_hash(&serde_json::json!(v))
+                    content_hash(&(&exec_hash, &surface_prices))
                 };
-                (hash, v.surface_hash(), eligible)
+                let surface = content_hash(&(v.surface_hash(), &surface_prices));
+                (hash, surface, eligible)
             })
             .collect();
         let scenarios = spec
@@ -74,10 +128,27 @@ impl CacheKeys {
             .map(|s| {
                 let eligible = !s.assertions.iter().any(|a| a.check.uses_external_callback());
                 let prefix_ok = s.dynamic_persona.is_none();
-                (spec.scenario_hash(s), spec.scenario_generation_hash(s), eligible, prefix_ok)
+                let driver_price = s.dynamic_persona.as_ref().filter(|p| p.use_llm_driver).map(|p| {
+                    let model = p.driver_model.as_deref().unwrap_or_else(|| spec.llm.default_model_id());
+                    llm_pricing_for(model)
+                });
+                let mut check_models = std::collections::BTreeSet::new();
+                for assertion in &s.assertions {
+                    collect_decision_models(
+                        &assertion.check,
+                        spec.decision_llm.as_ref(),
+                        spec.decision_model.as_deref(),
+                        &mut check_models,
+                    );
+                }
+                let check_prices: std::collections::BTreeMap<&str, Option<crate::llm::ModelPricing>> =
+                    check_models.iter().map(|m| (m.as_str(), decision_pricing_for(m))).collect();
+                let sc_hash = content_hash(&(spec.scenario_hash(s), &driver_price, &check_prices));
+                let sc_gen_hash = content_hash(&(spec.scenario_generation_hash(s), &driver_price));
+                (sc_hash, sc_gen_hash, eligible, prefix_ok)
             })
             .collect();
-        Self { common, gen_common, prefix_common, guards_decision_digest, variants, scenarios, target_is_native: spec.target.is_native() }
+        Self { common, gen_common, prefix_common, guards_decision_digest, variants, scenarios, target_is_native }
     }
 
     pub(crate) fn eligible(&self, variant: usize, scenario: usize) -> bool {
@@ -106,6 +177,35 @@ impl CacheKeys {
 
     pub(crate) fn prefix_key(&self, variant: usize, scenario: usize, trial: usize) -> String {
         content_hash(&(&self.prefix_common, &self.variants[variant].1, &self.scenarios[scenario].1, trial))
+    }
+}
+
+fn collect_decision_models(
+    spec: &crate::spec::AssertionSpec,
+    default_provider: Option<&crate::decision::DecisionProviderSpec>,
+    default_model: Option<&str>,
+    out: &mut std::collections::BTreeSet<String>,
+) {
+    match spec {
+        crate::spec::AssertionSpec::Decision(check) => {
+            let resolved = check
+                .model
+                .as_deref()
+                .filter(|m| !m.trim().is_empty())
+                .or_else(|| default_model.filter(|m| !m.trim().is_empty()))
+                .or_else(|| check.provider.as_ref().or(default_provider).map(crate::decision::DecisionProviderSpec::default_model))
+                .unwrap_or(crate::decision::DEFAULT_OPENAI_DECISION_MODEL);
+            out.insert(resolved.to_string());
+        }
+        crate::spec::AssertionSpec::All { validators, .. } | crate::spec::AssertionSpec::Any { validators, .. } => {
+            for child in validators {
+                collect_decision_models(child, default_provider, default_model, out);
+            }
+        }
+        crate::spec::AssertionSpec::Not { validator, .. } => {
+            collect_decision_models(validator, default_provider, default_model, out);
+        }
+        _ => {}
     }
 }
 
@@ -602,7 +702,7 @@ impl Display for ExecutionPlan {
         if let Some(estimate) = self.estimated_fresh_cost_usd {
             writeln!(f, "  estimated fresh spend: ${estimate:.4} from matching cached trials before early stopping")?;
         } else {
-            writeln!(f, "  spend unknown: not all fresh cases have a matching priced trial")?;
+            writeln!(f, "  spend unknown: no matching cached trials to estimate fresh token counts from")?;
         }
         if let Some(est) = &self.pre_run_estimate {
             writeln!(f, "  {}", pre_run_line(est, self.unused_clusters))?;
@@ -611,5 +711,89 @@ impl Display for ExecutionPlan {
             writeln!(f, "  warning: {warning}")?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::llm::ModelPricing;
+    use crate::spec::{LlmSpec, RunSpec, VariantSpec, WorldSpec};
+
+    fn two_variant_spec() -> RunSpec {
+        serde_json::from_value(serde_json::json!({
+            "name": "cache-precision",
+            "trials": 1,
+            "llm": { "kind": "mock" },
+            "world": { "tools": [] },
+            "variants": [
+                { "id": "base", "name": "Base", "is_baseline": true, "model": "model-a", "system_prompt": "a" },
+                { "id": "cand", "name": "Cand", "is_baseline": false, "model": "model-b", "system_prompt": "b" }
+            ],
+            "scenarios": [
+                { "id": "s1", "name": "S1", "persona": "u", "goal": "g", "opening_message": "hi" }
+            ]
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn cache_keys_scope_pricing_ignore_timeouts_and_survive_baseline_promotion() {
+        let base_spec = two_variant_spec();
+        let judge = JudgeConfig { model: "judge-m".into(), prompt_version: "v2".into(), allow_offline_heuristic: true };
+        let k0 = CacheKeys::new(&base_spec, &judge, false);
+
+        let mut added_unrelated_price = base_spec.clone();
+        added_unrelated_price
+            .model_pricing
+            .insert("model-c".into(), ModelPricing { input_per_m: 1.0, output_per_m: 2.0, cache_write_per_m: 0.0, cache_read_per_m: 0.0 });
+        let k_unrelated = CacheKeys::new(&added_unrelated_price, &judge, false);
+        assert_eq!(k0.key(0, 0, 0), k_unrelated.key(0, 0, 0));
+        assert_eq!(k0.key(1, 0, 0), k_unrelated.key(1, 0, 0));
+        assert_eq!(k0.generation_key(0, 0, 0), k_unrelated.generation_key(0, 0, 0));
+        assert_eq!(k0.prefix_key(0, 0, 0), k_unrelated.prefix_key(0, 0, 0));
+
+        let mut repriced_b = base_spec.clone();
+        repriced_b
+            .model_pricing
+            .insert("model-b".into(), ModelPricing { input_per_m: 3.0, output_per_m: 4.0, cache_write_per_m: 0.0, cache_read_per_m: 0.0 });
+        let k_repriced_b = CacheKeys::new(&repriced_b, &judge, false);
+        assert_eq!(k0.key(0, 0, 0), k_repriced_b.key(0, 0, 0));
+        assert_ne!(k0.key(1, 0, 0), k_repriced_b.key(1, 0, 0));
+        assert_ne!(k0.generation_key(1, 0, 0), k_repriced_b.generation_key(1, 0, 0));
+
+        let mut promoted = base_spec.clone();
+        promoted.variants[1].is_baseline = true;
+        promoted.variants[1].name = "Promoted Baseline".into();
+        let k_promoted = CacheKeys::new(&promoted, &judge, false);
+        assert_eq!(k0.key(1, 0, 0), k_promoted.key(1, 0, 0));
+        assert_eq!(k0.generation_key(1, 0, 0), k_promoted.generation_key(1, 0, 0));
+        assert_eq!(k0.prefix_key(1, 0, 0), k_promoted.prefix_key(1, 0, 0));
+        let _ = (LlmSpec::default(), WorldSpec::default(), VariantSpec::execution_hash);
+    }
+
+    #[test]
+    fn target_price_hash_matches_backend_exact_override_before_catalog_order() {
+        let mut spec = two_variant_spec();
+        spec.variants[0].model = "openai/gpt-4o-mini".into();
+        spec.model_pricing.insert(
+            "gpt-4o-mini".into(),
+            ModelPricing { input_per_m: 9.0, output_per_m: 9.0, cache_write_per_m: 0.0, cache_read_per_m: 0.0 },
+        );
+        spec.catalog_pricing.insert(
+            "openai/gpt-4o-mini".into(),
+            ModelPricing { input_per_m: 0.15, output_per_m: 0.60, cache_write_per_m: 0.0, cache_read_per_m: 0.0 },
+        );
+        let judge = JudgeConfig { model: "judge-m".into(), prompt_version: "v2".into(), allow_offline_heuristic: true };
+        let k_before = CacheKeys::new(&spec, &judge, false);
+
+        spec.catalog_pricing.insert(
+            "openai/gpt-4o-mini".into(),
+            ModelPricing { input_per_m: 0.30, output_per_m: 1.20, cache_write_per_m: 0.0, cache_read_per_m: 0.0 },
+        );
+        let k_after = CacheKeys::new(&spec, &judge, false);
+        assert_ne!(k_before.key(0, 0, 0), k_after.key(0, 0, 0));
+        assert_ne!(k_before.generation_key(0, 0, 0), k_after.generation_key(0, 0, 0));
+        assert_ne!(k_before.prefix_key(0, 0, 0), k_after.prefix_key(0, 0, 0));
     }
 }
