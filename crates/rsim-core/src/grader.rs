@@ -1179,6 +1179,7 @@ mod tests {
         let sc = base_scenario(vec![AssertionSpec::ToolCalled { tool: "claim_shift".to_string(), args_contains: None }]);
         let blocked_call = RecordedToolCall {
             index: 0,
+            turn: 0,
             tool: "claim_shift".to_string(),
             args: serde_json::json!({"shift_id": "SHF-201"}),
             ok: false,
@@ -1200,6 +1201,7 @@ mod tests {
 
         let allowed_call = RecordedToolCall {
             index: 1,
+            turn: 0,
             tool: "claim_shift".to_string(),
             args: serde_json::json!({"shift_id": "SHF-201"}),
             ok: true,

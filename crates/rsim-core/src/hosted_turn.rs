@@ -753,6 +753,7 @@ impl HostedTurn {
             episode.grade_on_stubs = true;
             episode.process.get_or_insert_with(Default::default).safety_ref = Some(reference);
         }
+        let turn = intercept.current_turn_index.load(Ordering::Relaxed);
         for call in self.tool_calls {
             let index = calls.len();
             if call.stubbed {
@@ -760,6 +761,7 @@ impl HostedTurn {
             }
             calls.push(RecordedToolCall {
                 index,
+                turn,
                 tool: call.tool,
                 args: call.args,
                 ok: call.ok,

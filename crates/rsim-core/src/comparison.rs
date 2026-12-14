@@ -389,16 +389,10 @@ pub fn run_release(variants: &[VariantComparison], requested: bool, budget_stopp
             ReleaseStatus::NotRequested,
             "No release decision was requested, and the run budget stopped the run before it finished.".to_string(),
         ),
-        (None, _) if !requested => (
-            ReleaseStatus::NotRequested,
-            "No release decision was requested. A zero exit status means the run finished and its checks did not regress; it is not approval."
-                .to_string(),
-        ),
+        (None, _) if !requested => (ReleaseStatus::NotRequested, unrequested_reason(variants)),
         (None, Some(v)) => (ReleaseStatus::Abstained, why(v)),
         (None, None) if candidates.is_empty() => (ReleaseStatus::Abstained, "No candidates to compare.".into()),
-        (None, None) if budget_stopped => {
-            (ReleaseStatus::Abstained, "The run budget stopped the run before it finished.".to_string())
-        }
+        (None, None) if budget_stopped => (ReleaseStatus::Abstained, "The run budget stopped the run before it finished.".to_string()),
         (None, None) => (ReleaseStatus::Approved, "Every candidate met the source rule and no critical check failed.".to_string()),
     };
     RunRelease {
@@ -408,6 +402,28 @@ pub fn run_release(variants: &[VariantComparison], requested: bool, budget_stopp
         reason,
         method: RELEASE_METHOD.to_string(),
         assumptions: RELEASE_ASSUMPTIONS.iter().map(|a| a.to_string()).collect(),
+    }
+}
+
+fn unrequested_reason(variants: &[VariantComparison]) -> String {
+    if variants.iter().any(|v| v.verdict == "ERROR") {
+        return "No release decision was requested; execution or scoring failed.".to_string();
+    }
+    if let [only] = variants {
+        let failed = only.observed.as_ref().map_or(only.completed > 0 && only.pass_rate < 1.0, |o| o.passed < o.scored);
+        return if failed {
+            "No release decision was requested; one or more checks failed.".to_string()
+        } else {
+            "No release decision was requested. A zero exit status means all scored checks passed; it is not approval.".to_string()
+        };
+    }
+    let regressed =
+        variants.iter().filter(|v| !v.is_baseline).any(|v| matches!(v.verdict.as_str(), "WORSE" | "PRUNED (WORSE)" | "REGRESSION FAIL"));
+    if regressed {
+        "No release decision was requested; a candidate regressed against the baseline.".to_string()
+    } else {
+        "No release decision was requested. A zero exit status means the run finished and no candidate regressed; it is not approval."
+            .to_string()
     }
 }
 
@@ -2134,6 +2150,22 @@ mod tests {
         assert_eq!(status(&[release_row("only", true, None, 1)], false, false), ReleaseStatus::Blocked);
         let single = run_release(&[release_row("only", true, None, 0)], false, false);
         assert_eq!((single.supported, single.status), (false, ReleaseStatus::NotRequested));
+        assert!(single.reason.contains("all scored checks passed") && single.reason.contains("not approval"), "{}", single.reason);
+
+        let mut single_fail = release_row("only", true, None, 0);
+        single_fail.pass_rate = 0.5;
+        single_fail.completed = 2;
+        let single_fail_release = run_release(&[single_fail], false, false);
+        assert_eq!(single_fail_release.status, ReleaseStatus::NotRequested);
+        assert!(single_fail_release.reason.contains("checks failed"), "{}", single_fail_release.reason);
+        assert!(!single_fail_release.reason.contains("zero exit status"), "{}", single_fail_release.reason);
+
+        let mut worse = release_row("a", false, Some("not_requested"), 0);
+        worse.verdict = "WORSE".into();
+        let worse_release = run_release(&[base(), worse], false, false);
+        assert_eq!(worse_release.status, ReleaseStatus::NotRequested);
+        assert!(worse_release.reason.contains("regressed"), "{}", worse_release.reason);
+        assert!(!worse_release.reason.contains("zero exit status"), "{}", worse_release.reason);
     }
 
     #[test]

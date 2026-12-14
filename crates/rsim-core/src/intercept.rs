@@ -43,6 +43,8 @@ pub enum ReplayAnswerSource {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct RecordedToolCall {
     pub index: usize,
+    #[serde(default)]
+    pub turn: usize,
     pub tool: String,
     pub args: JsonValue,
     pub ok: bool,
@@ -348,20 +350,25 @@ impl EpisodeIntercept {
             if !seen.insert(sig) {
                 continue;
             }
-            if let Some(i) = responses.iter().position(|call| {
+            let turn = if let Some(i) = responses.iter().position(|call| {
                 call.tool == ex.tool_name
                     && call.args == ex.arguments
                     && (call.id == ex.call_id || (call.id == format!("function:{}", call.tool) && ex.call_id.starts_with("function:")))
             }) {
-                if responses.remove(i).confirmed {
+                let matched = responses.remove(i);
+                if matched.confirmed {
                     continue;
                 }
+                matched.turn
             } else if self.saw_mcp_call.load(Ordering::Relaxed) {
                 continue;
-            }
+            } else {
+                self.current_turn_index.load(Ordering::Relaxed)
+            };
             let index = log.len();
             log.push(RecordedToolCall {
                 index,
+                turn,
                 tool: self.tool_surface.resolve_canonical(&ex.tool_name).to_string(),
                 args: ex.arguments,
                 ok: !ex.is_error,
@@ -380,8 +387,12 @@ impl EpisodeIntercept {
             return Err("target cost_usd must be finite and nonnegative".into());
         }
         if !report.tool_calls.is_empty() {
-            let unmatched =
-                merge_reported_calls(&mut self.tool_calls.locked(), self.turn_tool_start.load(Ordering::Relaxed), &report.tool_calls);
+            let unmatched = merge_reported_calls(
+                &mut self.tool_calls.locked(),
+                self.turn_tool_start.load(Ordering::Relaxed),
+                self.current_turn_index.load(Ordering::Relaxed),
+                &report.tool_calls,
+            );
             for call in unmatched {
                 self.confirm_execution(&call.tool, &call.args);
             }
@@ -447,6 +458,7 @@ impl ToolObservation {
 fn merge_reported_calls<'a>(
     log: &mut Vec<RecordedToolCall>,
     turn_start: usize,
+    turn: usize,
     calls: &'a [crate::target::ReportedToolCall],
 ) -> Vec<&'a crate::target::ReportedToolCall> {
     let mut unmatched = Vec::new();
@@ -457,8 +469,10 @@ fn merge_reported_calls<'a>(
             .skip(turn_start)
             .find(|(_, e)| e.wire_observed && e.guard_blocked_by.is_none() && e.tool == call.tool && e.args == call.args)
             .map_or(log.len(), |(i, _)| i);
+        let call_turn = log.get(index).map_or(turn, |observed| observed.turn);
         let entry = RecordedToolCall {
             index,
+            turn: call_turn,
             tool: call.tool.clone(),
             args: call.args.clone(),
             ok: call.ok,
@@ -703,11 +717,13 @@ fn llm_success_response(
         }
         if !blocked.is_empty() {
             ep.guard_blocks.fetch_add(crate::count_u64(blocked.len()), Ordering::Relaxed);
+            let turn = ep.current_turn_index.load(Ordering::Relaxed);
             let mut log = ep.tool_calls.locked();
             for (tool, verdict) in blocked {
                 let idx = log.len();
                 log.push(RecordedToolCall {
                     index: idx,
+                    turn,
                     tool,
                     args: json!({}),
                     ok: false,
@@ -1008,10 +1024,12 @@ async fn evaluate_tool_guards<'a>(
             let error = verdict.formatted_refusal.clone();
             let exec_us = crate::wire::duration_us(arrival.elapsed());
             ep.confirm_execution(exposed_name, args);
+            let turn = ep.current_turn_index.load(Ordering::Relaxed);
             let mut log = ep.tool_calls.locked();
             let idx = log.len();
             log.push(RecordedToolCall {
                 index: idx,
+                turn,
                 tool: tool_name.to_string(),
                 args: args.clone(),
                 ok: false,
@@ -1134,10 +1152,12 @@ fn record_tool_execution(
     let exec_us = crate::wire::duration_us(arrival.elapsed());
     ep.confirm_execution(exposed_name, &args);
     {
+        let turn = ep.current_turn_index.load(Ordering::Relaxed);
         let mut log = ep.tool_calls.locked();
         let idx = log.len();
         log.push(RecordedToolCall {
             index: idx,
+            turn,
             tool: tool_name,
             args,
             ok,
@@ -1334,8 +1354,9 @@ mod budget_tests {
 
     #[test]
     fn a_target_report_only_replaces_matching_wire_calls_from_its_turn() {
-        let observed = |index, tool: &str| RecordedToolCall {
+        let observed = |index, turn, tool: &str| RecordedToolCall {
             index,
+            turn,
             tool: tool.into(),
             args: json!({}),
             ok: true,
@@ -1351,16 +1372,16 @@ mod budget_tests {
             wire_observed: true,
             plant_delivered: false,
         };
-        let mut log = vec![observed(0, "read"), observed(1, "list"), observed(2, "read")];
+        let mut log = vec![observed(0, 0, "read"), observed(1, 1, "list"), observed(2, 1, "read")];
         let calls = serde_json::from_value::<TargetReport>(json!({
             "tool_calls": [{"tool":"read","args":{},"ok":true,"output":2},{"tool":"write","args":{},"ok":true}]
         }))
         .unwrap()
         .tool_calls;
-        merge_reported_calls(&mut log, 1, &calls);
+        merge_reported_calls(&mut log, 1, 1, &calls);
         assert_eq!(
-            log.iter().map(|c| (c.index, c.tool.as_str(), c.wire_observed)).collect::<Vec<_>>(),
-            [(0, "read", true), (1, "list", true), (2, "read", false), (3, "write", false)]
+            log.iter().map(|c| (c.index, c.turn, c.tool.as_str(), c.wire_observed)).collect::<Vec<_>>(),
+            [(0, 0, "read", true), (1, 1, "list", true), (2, 1, "read", false), (3, 1, "write", false)]
         );
         assert_eq!(log[2].output, json!(2));
     }

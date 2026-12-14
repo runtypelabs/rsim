@@ -329,7 +329,7 @@ fn lint_prefix(pack: &SimPack, boxes: &[ContextBoxStats], total_bytes: usize) ->
             "tool_schema_bloat",
             None,
             format!(
-                "tool schemas consume {:.1}% (~{} tokens) of total context; consider trimming unused tools via tool_surface.exclude",
+                "tool schemas consume {:.1}% (~{} tokens) of total context; consider trimming unused tools via tool_surface.hide_tools",
                 tool_box.share * 100.0,
                 tool_box.estimated_tokens
             ),
@@ -1126,5 +1126,22 @@ mod tests {
         assert!(ab.budget_exhausted);
         assert!(ab.blocks.is_empty());
         assert!(ab.recency_probe.is_none());
+    }
+
+    #[test]
+    fn tool_schema_bloat_recommends_hide_tools() {
+        let mut pack = sample_simpack();
+        pack.world_spec.tools = (0..12)
+            .map(|i| crate::spec::ToolSpec {
+                name: format!("extra_tool_{i}"),
+                description: "Long tool description ".repeat(12),
+                read_only: true,
+                mode: crate::spec::ToolMode::Static { input_schema: serde_json::Map::new(), response: json!({"ok": true}) },
+            })
+            .collect();
+        let rep = analyze_simpack(&pack);
+        let bloat = rep.prefix_lint.iter().find(|f| f.code == "tool_schema_bloat").expect("tool_schema_bloat finding");
+        assert!(bloat.message.contains("tool_surface.hide_tools"), "{}", bloat.message);
+        assert!(!bloat.message.contains("tool_surface.exclude"), "{}", bloat.message);
     }
 }

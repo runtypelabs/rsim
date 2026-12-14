@@ -130,6 +130,8 @@ def verify(name, report, episodes):
         require(all(not {"process_evidence", "tool_aliases", "grading_evidence", "episodeLimitMicrousd"}.intersection(row) for row in [episode, *calls]),
                 f"Private call evidence in an ordinary journey: {key}")
         require([(c["tool"], c["ok"]) for c in calls] == cases[key[:2]], f"Wrong call sequence: {key}")
+        require(all(isinstance(c.get("turn"), int) and not isinstance(c.get("turn"), bool) for c in calls),
+                f"Missing integer turn on tool_calls: {key}")
         if name == "dispatch":
             rows = [{"id": 41, "title": "Export stalls on large invoices"}]
             if key[1] == "retry_create":
