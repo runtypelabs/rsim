@@ -725,6 +725,24 @@ fn print_step_replay(report: &step_replay::Report) {
             "  error: {} request error(s), {} invalid response(s), {} validator error(s) (partial report; exit 2)",
             report.request_errors, invalid, report.validator_errors
         );
+        let request_reasons: Vec<&str> = report.steps.iter().filter_map(step_replay::Step::request_error_reason).collect();
+        for reason in request_reasons.iter().take(5) {
+            println!("    - {reason}");
+        }
+        if request_reasons.len() > 5 {
+            println!("    - ... and {} more request error(s)", request_reasons.len() - 5);
+        }
+        let invalid_reasons: Vec<(&str, usize, &str)> = report
+            .steps
+            .iter()
+            .filter_map(|step| step.invalid_response_reason().map(|reason| (step.seed_id.as_str(), step.call_index, reason)))
+            .collect();
+        for (seed_id, call_index, reason) in invalid_reasons.iter().take(5) {
+            println!("    - invalid response: seed {seed_id}, call {call_index}: {reason}");
+        }
+        if invalid_reasons.len() > 5 {
+            println!("    - ... and {} more invalid response(s)", invalid_reasons.len() - 5);
+        }
     }
     if let Some(ref ev) = report.evidence {
         println!("  {}", evidence_line(ev));

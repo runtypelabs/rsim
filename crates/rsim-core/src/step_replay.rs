@@ -87,6 +87,24 @@ pub struct Step {
     result: StepResult,
 }
 
+impl Step {
+    #[must_use]
+    pub fn request_error_reason(&self) -> Option<&str> {
+        match &self.result {
+            StepResult::RequestFailed { reason, .. } => Some(reason.as_str()),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub fn invalid_response_reason(&self) -> Option<&str> {
+        match &self.result {
+            StepResult::InvalidCandidate { reason, .. } | StepResult::InvalidBaseline { reason, .. } => Some(reason.as_str()),
+            _ => None,
+        }
+    }
+}
+
 debug_fields!(Step, call_index);
 
 #[derive(Serialize)]
@@ -748,7 +766,7 @@ impl<'a> StepRun<'a> {
                         acc.report.request_errors += 1;
                         return Ok(Err(StepResult::RequestFailed {
                             role: role.to_string(),
-                            reason: format!("{role} request failed: seed {}, call {}: {err}", seed.id, idx),
+                            reason: format!("{role} request failed: seed {}, call {}: {err:#}", seed.id, idx),
                             recorded,
                         }));
                     }

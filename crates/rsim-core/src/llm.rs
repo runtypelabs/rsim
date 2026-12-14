@@ -275,21 +275,11 @@ impl LlmBackend {
         }
     }
 
-    async fn read_upstream_json(&self, resp: reqwest::Response, provider: &str) -> Result<JsonValue> {
-        resp.json().await.map_err(|err| {
-            if err.is_timeout() {
-                anyhow!(llm_timeout_message(provider, self.request_timeout))
-            } else {
-                anyhow::Error::new(err).context(format!("parse upstream {provider} JSON"))
-            }
-        })
-    }
-
-    async fn read_error_body(&self, resp: reqwest::Response, provider: &str) -> Result<String> {
-        match resp.text().await {
-            Ok(body) => Ok(body),
-            Err(err) if err.is_timeout() => Err(anyhow!(llm_timeout_message(provider, self.request_timeout))),
-            Err(_) => Ok(String::new()),
+    fn parse_upstream_json_error(&self, err: reqwest::Error, provider: &str) -> anyhow::Error {
+        if err.is_timeout() {
+            anyhow!(llm_timeout_message(provider, self.request_timeout))
+        } else {
+            anyhow::Error::new(err).context(format!("parse upstream {provider} JSON"))
         }
     }
 
@@ -547,7 +537,20 @@ impl LlmBackend {
                 return Ok(None);
             }
             if !status.is_success() {
-                let txt = self.read_error_body(resp, provider).await?;
+                let txt = match resp.text().await {
+                    Ok(body) => body,
+                    Err(err) if err.is_timeout() => {
+                        if self.retry_timeouts && attempt < 2 {
+                            let retry_in = Duration::from_millis(250 << attempt);
+                            retries = retries.saturating_add(1);
+                            backoff_ms = backoff_ms.saturating_add(crate::wire::duration_ms(retry_in));
+                            tokio::time::sleep(retry_in).await;
+                            continue;
+                        }
+                        return Err(anyhow!(llm_timeout_message(provider, self.request_timeout)));
+                    }
+                    Err(_) => String::new(),
+                };
                 let retryable = matches!(status.as_u16(), 502..=504) && is_transient_upstream_overload(status.as_u16(), &txt);
                 if attempt < 2 && retryable {
                     let retry_in = Duration::from_millis(250 << attempt);
@@ -558,7 +561,17 @@ impl LlmBackend {
                 }
                 return Err(anyhow!("{http_error} {status}: {txt}"));
             }
-            return self.read_upstream_json(resp, provider).await.map(|json| Some((json, retries, backoff_ms)));
+            match resp.json::<JsonValue>().await {
+                Ok(json) => return Ok(Some((json, retries, backoff_ms))),
+                Err(err) if self.retry_timeouts && err.is_timeout() && attempt < 2 => {
+                    let retry_in = Duration::from_millis(250 << attempt);
+                    retries = retries.saturating_add(1);
+                    backoff_ms = backoff_ms.saturating_add(crate::wire::duration_ms(retry_in));
+                    tokio::time::sleep(retry_in).await;
+                    continue;
+                }
+                Err(err) => return Err(self.parse_upstream_json_error(err, provider)),
+            }
         }
         Err(anyhow!("no response from {provider}"))
     }
@@ -581,7 +594,7 @@ impl LlmBackend {
             let permit = self.rate_limiter.acquire(&bucket_key).await;
             let resp = match self.http.post(&url).bearer_auth(api_key).json(body).send().await {
                 Ok(resp) => resp,
-                Err(err) if self.retry_timeouts && (err.is_timeout() || err.is_connect()) && transport_retries < 2 => {
+                Err(err) if self.retry_timeouts && (err.is_timeout() || err.is_connect()) && transport_retries < 2 && attempt < 5 => {
                     let retry_in = Duration::from_millis(250 << transport_retries);
                     transport_retries += 1;
                     retries = retries.saturating_add(1);
@@ -604,15 +617,42 @@ impl LlmBackend {
                 }
                 dur
             } else if !status.is_success() {
-                let txt = self.read_error_body(resp, provider_tag).await?;
+                let txt = match resp.text().await {
+                    Ok(body) => body,
+                    Err(err) if err.is_timeout() => {
+                        if self.retry_timeouts && transport_retries < 2 && attempt < 5 {
+                            let retry_in = Duration::from_millis(250 << transport_retries);
+                            transport_retries += 1;
+                            retries = retries.saturating_add(1);
+                            backoff_ms = backoff_ms.saturating_add(crate::wire::duration_ms(retry_in));
+                            drop(permit);
+                            tokio::time::sleep(retry_in).await;
+                            continue;
+                        }
+                        return Err(anyhow!(llm_timeout_message(provider_tag, self.request_timeout)));
+                    }
+                    Err(_) => String::new(),
+                };
                 let retryable = matches!(status.as_u16(), 502..=504) && is_transient_upstream_overload(status.as_u16(), &txt);
                 if attempt >= 3 || !retryable {
                     return Err(anyhow!("upstream {provider_tag} HTTP {status}: {txt}"));
                 }
                 self.rate_limiter.on_rate_limit(&bucket_key, attempt, &headers)
             } else {
+                let parsed = match resp.json::<JsonValue>().await {
+                    Ok(parsed) => parsed,
+                    Err(err) if self.retry_timeouts && err.is_timeout() && transport_retries < 2 && attempt < 5 => {
+                        let retry_in = Duration::from_millis(250 << transport_retries);
+                        transport_retries += 1;
+                        retries = retries.saturating_add(1);
+                        backoff_ms = backoff_ms.saturating_add(crate::wire::duration_ms(retry_in));
+                        drop(permit);
+                        tokio::time::sleep(retry_in).await;
+                        continue;
+                    }
+                    Err(err) => return Err(self.parse_upstream_json_error(err, provider_tag)),
+                };
                 self.rate_limiter.on_success(&bucket_key, &headers);
-                let parsed = self.read_upstream_json(resp, provider_tag).await?;
                 let billed = headers.get("x-runtype-cost-microusd").and_then(|v| v.to_str().ok()).and_then(|raw| raw.trim().parse().ok());
                 let usage = self.meter_billed(WireProtocol::OpenAiChat, model, &parsed, billed);
                 if (usage.input_tokens == 0 || usage.output_tokens == 0) && std::env::var("RSIM_REQUIRE_CHAT_USAGE").as_deref() == Ok("1") {
@@ -1352,6 +1392,92 @@ mod tests {
         assert_eq!(resp.retries, 1);
         assert_eq!(resp.body["content"][0]["text"], "anthropic recovered");
         assert_eq!(anth_hits.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn stalled_response_body_retries_when_enabled_and_fails_immediately_when_disabled() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let chat_hits = Arc::new(AtomicUsize::new(0));
+        let chat_hits_c = Arc::clone(&chat_hits);
+        let resp_hits = Arc::new(AtomicUsize::new(0));
+        let resp_hits_c = Arc::clone(&resp_hits);
+        let app = axum::Router::new()
+            .route(
+                "/v1/chat/completions",
+                axum::routing::post(move || {
+                    let hits = Arc::clone(&chat_hits_c);
+                    async move {
+                        if hits.fetch_add(1, Ordering::SeqCst) == 0 {
+                            let stalled = futures::stream::pending::<Result<axum::body::Bytes, std::io::Error>>();
+                            return (axum::http::StatusCode::OK, axum::body::Body::from_stream(stalled));
+                        }
+                        let ok = json!({
+                            "choices": [{"message": {"role": "assistant", "content": "chat body ok"}, "finish_reason": "stop"}],
+                            "usage": {"prompt_tokens": 10, "completion_tokens": 5}
+                        })
+                        .to_string();
+                        (axum::http::StatusCode::OK, axum::body::Body::from(ok))
+                    }
+                }),
+            )
+            .route(
+                "/v1/responses",
+                axum::routing::post(move || {
+                    let hits = Arc::clone(&resp_hits_c);
+                    async move {
+                        if hits.fetch_add(1, Ordering::SeqCst) == 0 {
+                            let stalled = futures::stream::pending::<Result<axum::body::Bytes, std::io::Error>>();
+                            return (axum::http::StatusCode::OK, axum::body::Body::from_stream(stalled));
+                        }
+                        let ok = json!({
+                            "output": [{"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "responses body ok"}]}],
+                            "usage": {"input_tokens": 10, "output_tokens": 5}
+                        })
+                        .to_string();
+                        (axum::http::StatusCode::OK, axum::body::Body::from(ok))
+                    }
+                }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let mut keys = HashMap::new();
+        keys.insert("OPENAI_API_KEY".to_string(), "sk-test".to_string());
+        let backend = LlmBackend::with_keys_and_timeout(
+            LlmSpec::OpenAi { base_url: format!("http://{addr}/v1"), api_key_env: "OPENAI_API_KEY".to_string() },
+            keys.clone(),
+            Duration::from_millis(250),
+        );
+        let chat =
+            backend.chat_completions(&json!({"model": "gpt-4o-mini", "messages": [{"role": "user", "content": "hi"}]}), 0).await.unwrap();
+        assert_eq!(chat.retries, 1);
+        assert_eq!(chat.body["choices"][0]["message"]["content"], "chat body ok");
+        assert_eq!(chat_hits.load(Ordering::SeqCst), 2);
+
+        let responses = backend.openai_responses(&json!({"model": "gpt-4o-mini", "input": "hi"}), 0).await.unwrap();
+        assert_eq!(responses.retries, 1);
+        assert_eq!(responses.body["output"][0]["content"][0]["text"], "responses body ok");
+        assert_eq!(resp_hits.load(Ordering::SeqCst), 2);
+
+        chat_hits.store(0, Ordering::SeqCst);
+        let mut no_retry = LlmBackend::with_keys_and_timeout(
+            LlmSpec::OpenAi { base_url: format!("http://{addr}/v1"), api_key_env: "OPENAI_API_KEY".to_string() },
+            keys,
+            Duration::from_millis(250),
+        );
+        no_retry.retry_timeouts = false;
+        let err = no_retry
+            .chat_completions(&json!({"model": "gpt-4o-mini", "messages": [{"role": "user", "content": "hi"}]}), 0)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(err.starts_with("llm_timeout:"), "{err}");
+        assert_eq!(chat_hits.load(Ordering::SeqCst), 1);
     }
 }
 

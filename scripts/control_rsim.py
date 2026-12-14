@@ -340,6 +340,7 @@ def verify_step_replay_partial_and_truncation(folder):
         )
         require(err_proc.returncode == 2, f"Expected exit 2 on step-replay upstream error, got {err_proc.returncode}: {err_proc.stderr}")
         require("insufficient evidence" not in err_proc.stdout, f"Contradictory summary on exit 2: {err_proc.stdout}")
+        require("upstream failure" in err_proc.stdout, f"Missing request error explanation on stdout: {err_proc.stdout}")
         partial = json.loads(err_out.read_text())
         require(partial["calls_compared"] == 1 and partial["request_errors"] == 1 and partial["steps"][1]["status"] == "request_failed",
                 f"Wrong partial step-replay report: {partial}")

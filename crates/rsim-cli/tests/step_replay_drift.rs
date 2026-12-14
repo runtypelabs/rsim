@@ -195,6 +195,7 @@ async fn step_replay_writes_partial_report_on_upstream_error_and_handles_truncat
     let err_stdout = String::from_utf8_lossy(&err_run.stdout);
     assert!(!err_stdout.contains("insufficient evidence"), "{err_stdout}");
     assert!(err_stdout.contains("request error"), "{err_stdout}");
+    assert!(err_stdout.contains("upstream boom"), "{err_stdout}");
     let partial: Value = serde_json::from_str(&fs::read_to_string(&out_err).unwrap()).unwrap();
     assert_eq!(partial["calls_compared"], 1);
     assert_eq!(partial["request_errors"], 1);
