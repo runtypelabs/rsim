@@ -169,13 +169,21 @@ class Synchronize(WorkspaceFixture, unittest.TestCase):
         self.branch = "automation/version-packages"
         self.prs = self.directory / "prs.json"
         self.creates = self.directory / "created"
+        self.edits = self.directory / "edited"
         self.prs.write_text("[]")
         mock = self.directory / "gh"
         mock.write_text(
             '#!/bin/sh\n'
+            'for argument do last=$argument; done\n'
             'case "$1 $2" in\n'
-            '  "api --method") cat "$TEST_PRS" ;;\n'
-            '  "pr create") echo create >> "$TEST_CREATES" ;;\n'
+            '  "api --method")\n'
+            '    case "$3" in\n'
+            '      GET) cat "$TEST_PRS" ;;\n'
+            '      PATCH) [ "$4" = "repos/runtypelabs/rsim/pulls/42" ] || exit 1\n'
+            '        printf "%s" "${last#body=}" > "$TEST_EDITS" ;;\n'
+            '      *) exit 1 ;;\n'
+            '    esac ;;\n'
+            '  "pr create") printf "%s" "$last" > "$TEST_CREATES" ;;\n'
             '  *) exit 1 ;;\n'
             'esac\n'
         )
@@ -184,6 +192,7 @@ class Synchronize(WorkspaceFixture, unittest.TestCase):
             **os.environ, "GITHUB_ACTIONS": "true", "GITHUB_REF": "refs/heads/main",
             "GITHUB_REPOSITORY": "runtypelabs/rsim", "VERSION": "0.8.0",
             "TEST_PRS": str(self.prs), "TEST_CREATES": str(self.creates),
+            "TEST_EDITS": str(self.edits),
             "PATH": f"{self.directory}{os.pathsep}{os.environ['PATH']}",
         }
         self.git("init", "-q", "--bare", str(self.remote))
@@ -227,23 +236,38 @@ class Synchronize(WorkspaceFixture, unittest.TestCase):
         self.assertEqual(prepare(self.root, apply=True), "0.8.0")
         self.sync_ok()
         first = self.generated_ref()
-        self.assertEqual(self.creates.read_text(), "create\n")
+        body = self.creates.read_text()
+        self.assertIn("<!-- rsim-version-packages -->", body)
+        self.assertIn("## Changelog for 0.8.0", body)
+        self.assertIn("- Older pending note.", body)
+        self.assertIn("### Features\n\n- Early feature.", body)
+        self.assertNotIn("Shipped feature.", body)
+
         self.existing_pr()
         self.git("switch", "-q", "--detach", base)
         prepare(self.root, apply=True)
         self.assertIn("already up to date", self.sync_ok())
         self.assertEqual(self.generated_ref(), first)
+        self.assertEqual(self.edits.read_text(), body)
+
+        self.existing_pr(body=body)
+        self.edits.unlink()
+        self.sync_ok()
+        self.assertFalse(self.edits.exists())
+
         self.git("restore", "--source", base, "--staged", "--worktree", ".")
-        self.note("patch", "patch", "Later fix.")
+        self.note("breaking", "major", "Later breaking change.")
         latest = self.commit_main()
         prepare(self.root, apply=True)
+        self.env["VERSION"] = "1.0.0"
         self.assertIn("#42", self.sync_ok())
         refreshed = self.generated_ref()
         self.assertNotEqual(refreshed, first)
         self.assertEqual(self.git("rev-parse", f"{refreshed}^"), latest)
-        self.assertIn("Early feature.", self.git("show", f"{refreshed}:CHANGELOG.md"))
-        self.assertIn("Later fix.", self.git("show", f"{refreshed}:CHANGELOG.md"))
-        self.assertEqual(self.creates.read_text(), "create\n")
+        notes = self.git("show", f"{refreshed}:CHANGELOG.md").split("## 1.0.0\n\n")[1].split("\n\n## 0.7.0")[0]
+        self.assertIn("## Changelog for 1.0.0\n\n" + notes, self.edits.read_text())
+        self.assertNotIn("## Changelog for 0.8.0", self.edits.read_text())
+        self.assertEqual(self.creates.read_text(), body)
 
     def test_unowned_pr_is_refused_before_pushing(self):
         self.existing_pr(body="Not an automated PR")
@@ -269,6 +293,15 @@ class Synchronize(WorkspaceFixture, unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("hand-edited", result.stderr)
         self.assertEqual(self.generated_ref(), original)
+
+    def test_mismatched_changelog_is_refused_before_pushing(self):
+        prepare(self.root, apply=True)
+        self.env["VERSION"] = "0.9.0"
+        result = self.sync()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("expected 0.9.0 to be the proposed release", result.stderr)
+        self.assertEqual(self.git("ls-remote", "--heads", "origin", self.branch), "")
+        self.assertFalse(self.creates.exists())
 
     def test_main_advanced_is_a_no_op(self):
         old = self.git("rev-parse", "HEAD")

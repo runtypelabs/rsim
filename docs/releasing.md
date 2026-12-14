@@ -23,7 +23,8 @@ the latest `main` after each merge and opens or refreshes one ready-for-review
 PR named **Version Packages**. The largest pending bump wins. It updates the
 Cargo workspace version and corresponding lockfile entries, moves existing
 Unreleased notes and changesets into a new changelog section, and removes the
-consumed changesets. The npm packager reads the Cargo version; there is no
+consumed changesets. Each refresh copies that release's changelog into the
+PR description. The npm packager reads the Cargo version; there is no
 separate npm version step.
 
 The workflow does nothing without pending changesets. If you retract the last
