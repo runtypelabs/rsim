@@ -4,9 +4,7 @@
 # (baseline prompt from the target branch, candidate prompt from the PR). On a push to the default
 # branch it runs the same gate once to warm the episode cache that pull requests restore.
 #
-# Secrets: AI_GATEWAY_API_KEY (model calls). RSIM_PACKAGES_TOKEN (read:packages) is needed only outside
-# the runtypelabs organization: rsim is published to GitHub Packages, which other organizations can
-# read only with a token from an account that has access to the package.
+# Secrets: AI_GATEWAY_API_KEY (model calls). rsim installs from the public npm registry without a token.
 name: agent-regression
 
 on:
@@ -28,7 +26,7 @@ concurrency:
 
 env:
   EXAMPLE_DIR: examples/15-ci-gate
-  RSIM_VERSION: "0.6.5"
+  RSIM_VERSION: "0.7.0"
 
 jobs:
   gate:
@@ -36,7 +34,6 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: read
-      packages: read
     defaults:
       run:
         working-directory: ${{ env.EXAMPLE_DIR }}
@@ -69,14 +66,10 @@ jobs:
         if: steps.key.outputs.present == 'true'
         with:
           node-version: 20
-          registry-url: https://npm.pkg.github.com
-          scope: "@runtypelabs"
 
       - name: Install rsim
         if: steps.key.outputs.present == 'true'
         run: npm install --global "@runtypelabs/rsim@$RSIM_VERSION" && rsim --version
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.RSIM_PACKAGES_TOKEN || secrets.GITHUB_TOKEN }}
 
       # The cache holds every finished episode. Episodes of the baseline prompt are reused whenever the
       # baseline prompt and suite are unchanged, so a PR pays only for the candidate side.
