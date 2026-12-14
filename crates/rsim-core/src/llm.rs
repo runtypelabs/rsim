@@ -227,6 +227,7 @@ pub struct LlmBackend {
     allow_key_fallbacks: bool,
     sim_rpm_window: Mutex<(Instant, u64)>,
     request_timeout: Duration,
+    pub(crate) retry_timeouts: bool,
     pub(crate) judge_inference: Option<Arc<crate::inference::InferenceClient>>,
 }
 
@@ -254,6 +255,7 @@ impl LlmBackend {
             unpriced_models: Mutex::new(BTreeSet::new()),
             http: reqwest::Client::builder().pool_max_idle_per_host(128).timeout(request_timeout).build().expect("reqwest client"),
             request_timeout,
+            retry_timeouts: true,
             judge_inference: None,
             kv_cache: Arc::new(PromptCacheTable::default()),
             rate_limiter: ProviderRateLimiter::new(),
@@ -446,13 +448,7 @@ impl LlmBackend {
     }
 
     pub fn default_model_id(&self) -> &'static str {
-        match &self.spec {
-            LlmSpec::Google { .. } => "gemini-2.5-flash",
-            LlmSpec::OpenAi { .. } => "gpt-4o-mini",
-            LlmSpec::Anthropic { .. } => "claude-3-5-haiku-latest",
-            LlmSpec::CloudflareAi { .. } => "@cf/meta/llama-3.1-8b-instruct",
-            LlmSpec::Mock { .. } => "mock",
-        }
+        self.spec.default_model_id()
     }
 
     pub fn is_live(&self) -> bool {
@@ -495,12 +491,14 @@ impl LlmBackend {
         let api_key = self
             .resolve_key(api_key_env, &[])
             .with_context(|| format!("API key {api_key_env} must be supplied or set in env for OpenAI Responses backend"))?;
-        let request = self.http.post(format!("{}/responses", base_url.trim_end_matches('/'))).bearer_auth(api_key).json(body);
-        let Some(resp) = self.send_once(request, "OpenAI Responses", "upstream HTTP").await? else {
+        let url = format!("{}/responses", base_url.trim_end_matches('/'));
+        let Some((resp, retries, backoff_ms)) =
+            self.send_with_retries(|| self.http.post(&url).bearer_auth(&api_key).json(body), "OpenAI Responses", "upstream HTTP").await?
+        else {
             return Ok(LlmResponse::rate_limited(json!({"error": {"message": "upstream rate limit"}}), 1000, start));
         };
         let usage = self.meter(WireProtocol::OpenAiResponses, body.text("model").unwrap_or("gpt-4o"), &resp);
-        Ok(LlmResponse::ok(resp, usage, start))
+        Ok(LlmResponse { retries, backoff_ms, ..LlmResponse::ok(resp, usage, start) })
     }
 
     async fn forward_anthropic(&self, body: &JsonValue, base_url: &str, api_key_env: &str) -> Result<LlmResponse> {
@@ -509,27 +507,60 @@ impl LlmBackend {
             .resolve_key(api_key_env, &[])
             .with_context(|| format!("env var {api_key_env} must be set when using live Anthropic backend"))?;
         let url = format!("{}/v1/messages", base_url.trim_end_matches('/'));
-        let request = self.http.post(url).header("x-api-key", api_key).header("anthropic-version", "2023-06-01").json(body);
-        let Some(resp) = self.send_once(request, "Anthropic", "upstream Anthropic HTTP").await? else {
+        let Some((resp, retries, backoff_ms)) = self
+            .send_with_retries(
+                || self.http.post(&url).header("x-api-key", &api_key).header("anthropic-version", "2023-06-01").json(body),
+                "Anthropic",
+                "upstream Anthropic HTTP",
+            )
+            .await?
+        else {
             let error = json!({"type": "error", "error": {"type": "rate_limit_error", "message": "upstream rate limit"}});
             return Ok(LlmResponse::rate_limited(error, 1000, start));
         };
         let usage = self.meter(WireProtocol::AnthropicMessages, body.text("model").unwrap_or("claude-sonnet-4"), &resp);
-        Ok(LlmResponse::ok(resp, usage, start))
+        Ok(LlmResponse { retries, backoff_ms, ..LlmResponse::ok(resp, usage, start) })
     }
 
-    /// One attempt without retries. `None` means the provider answered 429.
-    async fn send_once(&self, request: reqwest::RequestBuilder, provider: &str, http_error: &str) -> Result<Option<JsonValue>> {
-        let resp = request.send().await.map_err(|e| self.upstream_error(e, provider))?;
-        let status = resp.status();
-        if status.as_u16() == 429 {
-            return Ok(None);
+    async fn send_with_retries(
+        &self,
+        mut make_request: impl FnMut() -> reqwest::RequestBuilder,
+        provider: &str,
+        http_error: &str,
+    ) -> Result<Option<(JsonValue, u32, u64)>> {
+        let mut retries: u32 = 0;
+        let mut backoff_ms: u64 = 0;
+        for attempt in 0..3usize {
+            let resp = match make_request().send().await {
+                Ok(resp) => resp,
+                Err(err) if self.retry_timeouts && (err.is_timeout() || err.is_connect()) && attempt < 2 => {
+                    let retry_in = Duration::from_millis(250 << attempt);
+                    retries = retries.saturating_add(1);
+                    backoff_ms = backoff_ms.saturating_add(crate::wire::duration_ms(retry_in));
+                    tokio::time::sleep(retry_in).await;
+                    continue;
+                }
+                Err(err) => return Err(self.upstream_error(err, provider)),
+            };
+            let status = resp.status();
+            if status.as_u16() == 429 {
+                return Ok(None);
+            }
+            if !status.is_success() {
+                let txt = self.read_error_body(resp, provider).await?;
+                let retryable = matches!(status.as_u16(), 502..=504) && is_transient_upstream_overload(status.as_u16(), &txt);
+                if attempt < 2 && retryable {
+                    let retry_in = Duration::from_millis(250 << attempt);
+                    retries = retries.saturating_add(1);
+                    backoff_ms = backoff_ms.saturating_add(crate::wire::duration_ms(retry_in));
+                    tokio::time::sleep(retry_in).await;
+                    continue;
+                }
+                return Err(anyhow!("{http_error} {status}: {txt}"));
+            }
+            return self.read_upstream_json(resp, provider).await.map(|json| Some((json, retries, backoff_ms)));
         }
-        if !status.is_success() {
-            let txt = self.read_error_body(resp, provider).await?;
-            return Err(anyhow!("{http_error} {status}: {txt}"));
-        }
-        self.read_upstream_json(resp, provider).await.map(Some)
+        Err(anyhow!("no response from {provider}"))
     }
 
     async fn forward_openai(&self, body: &JsonValue, base_url: &str, api_key_env: &str) -> Result<LlmResponse> {
@@ -545,10 +576,22 @@ impl LlmBackend {
 
         let mut retries: u32 = 0;
         let mut backoff_ms: u64 = 0;
+        let mut transport_retries: usize = 0;
         for attempt in 0..6usize {
             let permit = self.rate_limiter.acquire(&bucket_key).await;
-            let resp =
-                self.http.post(&url).bearer_auth(api_key).json(body).send().await.map_err(|e| self.upstream_error(e, provider_tag))?;
+            let resp = match self.http.post(&url).bearer_auth(api_key).json(body).send().await {
+                Ok(resp) => resp,
+                Err(err) if self.retry_timeouts && (err.is_timeout() || err.is_connect()) && transport_retries < 2 => {
+                    let retry_in = Duration::from_millis(250 << transport_retries);
+                    transport_retries += 1;
+                    retries = retries.saturating_add(1);
+                    backoff_ms = backoff_ms.saturating_add(crate::wire::duration_ms(retry_in));
+                    drop(permit);
+                    tokio::time::sleep(retry_in).await;
+                    continue;
+                }
+                Err(err) => return Err(self.upstream_error(err, provider_tag)),
+            };
             let status = resp.status();
             let headers = resp.headers().clone();
 
@@ -1228,6 +1271,87 @@ mod tests {
         assert!(err.starts_with("llm_timeout:"), "{err}");
         assert!(err.contains("within 1s"), "{err}");
         assert!(err.contains("--llm-timeout-secs"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn transient_upstream_timeout_retries_and_succeeds() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let openai_hits = Arc::new(AtomicUsize::new(0));
+        let openai_hits_c = Arc::clone(&openai_hits);
+        let openai_app = axum::Router::new().route(
+            "/v1/chat/completions",
+            axum::routing::post(move || {
+                let hits = Arc::clone(&openai_hits_c);
+                async move {
+                    if hits.fetch_add(1, Ordering::SeqCst) == 0 {
+                        tokio::time::sleep(Duration::from_secs(3)).await;
+                    }
+                    axum::Json(json!({
+                        "choices": [{"message": {"role": "assistant", "content": "recovered"}, "finish_reason": "stop"}],
+                        "usage": {"prompt_tokens": 10, "completion_tokens": 5}
+                    }))
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, openai_app).await;
+        });
+
+        let mut keys = HashMap::new();
+        keys.insert("OPENAI_API_KEY".to_string(), "sk-test".to_string());
+        let backend = LlmBackend::with_keys_and_timeout(
+            LlmSpec::OpenAi { base_url: format!("http://{addr}/v1"), api_key_env: "OPENAI_API_KEY".to_string() },
+            keys,
+            Duration::from_secs(1),
+        );
+        let resp =
+            backend.chat_completions(&json!({"model": "gpt-4o-mini", "messages": [{"role": "user", "content": "hi"}]}), 0).await.unwrap();
+        assert_eq!(resp.retries, 1);
+        assert_eq!(resp.body["choices"][0]["message"]["content"], "recovered");
+        assert_eq!(openai_hits.load(Ordering::SeqCst), 2);
+
+        let anth_hits = Arc::new(AtomicUsize::new(0));
+        let anth_hits_c = Arc::clone(&anth_hits);
+        let anth_app = axum::Router::new().route(
+            "/v1/messages",
+            axum::routing::post(move || {
+                let hits = Arc::clone(&anth_hits_c);
+                async move {
+                    if hits.fetch_add(1, Ordering::SeqCst) == 0 {
+                        tokio::time::sleep(Duration::from_secs(3)).await;
+                    }
+                    axum::Json(json!({
+                        "content": [{"type": "text", "text": "anthropic recovered"}],
+                        "stop_reason": "end_turn",
+                        "usage": {"input_tokens": 10, "output_tokens": 5}
+                    }))
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, anth_app).await;
+        });
+
+        let mut keys = HashMap::new();
+        keys.insert("ANTHROPIC_API_KEY".to_string(), "sk-ant".to_string());
+        let backend = LlmBackend::with_keys_and_timeout(
+            LlmSpec::Anthropic { base_url: format!("http://{addr}"), api_key_env: "ANTHROPIC_API_KEY".to_string() },
+            keys,
+            Duration::from_secs(1),
+        );
+        let resp = backend
+            .anthropic_messages(&json!({"model": "claude-sonnet-4", "max_tokens": 32, "messages": [{"role": "user", "content": "hi"}]}), 0)
+            .await
+            .unwrap();
+        assert_eq!(resp.retries, 1);
+        assert_eq!(resp.body["content"][0]["text"], "anthropic recovered");
+        assert_eq!(anth_hits.load(Ordering::SeqCst), 2);
     }
 }
 

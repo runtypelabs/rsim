@@ -648,7 +648,11 @@ impl StepReplayArgs {
         } else {
             print_step_replay(&report);
         }
-        if report.invalid_candidate_responses > 0 || report.invalid_baseline_responses > 0 || report.validator_errors > 0 {
+        if report.request_errors > 0
+            || report.invalid_candidate_responses > 0
+            || report.invalid_baseline_responses > 0
+            || report.validator_errors > 0
+        {
             return Ok(ExitCode::from(2));
         }
         if report.calls_compared == 0 || report.calls_skipped > 0 || !report.seeds_without_model_calls.is_empty() {
@@ -713,6 +717,13 @@ fn print_step_replay(report: &step_replay::Report) {
             report.paired_steps,
             candidate * 100.0,
             baseline * 100.0
+        );
+    }
+    let invalid = report.invalid_candidate_responses + report.invalid_baseline_responses;
+    if report.request_errors > 0 || invalid > 0 || report.validator_errors > 0 {
+        println!(
+            "  error: {} request error(s), {} invalid response(s), {} validator error(s) (partial report; exit 2)",
+            report.request_errors, invalid, report.validator_errors
         );
     }
     if let Some(ref ev) = report.evidence {

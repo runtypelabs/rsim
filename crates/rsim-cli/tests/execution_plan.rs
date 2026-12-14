@@ -179,3 +179,37 @@ fn preview_and_execution_warn_when_a_tool_is_missing() {
         assert!(result["warnings"].to_string().contains("missing_tool"));
     }
 }
+
+#[test]
+fn promoting_candidate_to_baseline_and_adding_unrelated_pricing_reuses_cache() {
+    let tmp = Fixture::new();
+    let mut spec = experiment();
+    let (_, cold) = tmp.run(&spec, &[]);
+    assert_eq!(cold["cache_hits"], 0);
+
+    spec["model_pricing"] = json!({
+        "unused-model": { "input_per_m": 1.0, "output_per_m": 2.0, "cache_write_per_m": 0.0, "cache_read_per_m": 0.0 }
+    });
+    let promoted = spec["variants"][1].clone();
+    spec["variants"] = json!([
+        {
+            "id": promoted["id"],
+            "name": "Promoted Baseline",
+            "is_baseline": true,
+            "model": promoted["model"],
+            "system_prompt": promoted["system_prompt"],
+            "skills": promoted["skills"]
+        }
+    ]);
+    let (_, warm_plan) = tmp.run(&spec, &["--plan"]);
+    assert_eq!(warm_plan["cache_matches"], 2);
+    assert_eq!(warm_plan["fresh_episodes"], 0);
+    let (_, warm_run) = tmp.run(&spec, &[]);
+    assert_eq!(warm_run["cache_hits"], 2);
+    let episodes = fs::read_to_string(tmp.0.join("out/episodes.jsonl")).unwrap();
+    for line in episodes.lines() {
+        let row: Value = serde_json::from_str(line).unwrap();
+        assert_eq!(row["variant_id"], promoted["id"]);
+        assert_eq!(row["variant_name"], "Promoted Baseline");
+    }
+}

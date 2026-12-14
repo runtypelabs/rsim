@@ -429,6 +429,19 @@ fn default_openai_env() -> String {
     "OPENAI_API_KEY".to_string()
 }
 
+impl LlmSpec {
+    #[must_use]
+    pub fn default_model_id(&self) -> &'static str {
+        match self {
+            Self::Google { .. } => "gemini-2.5-flash",
+            Self::OpenAi { .. } => "gpt-4o-mini",
+            Self::Anthropic { .. } => "claude-3-5-haiku-latest",
+            Self::CloudflareAi { .. } => "@cf/meta/llama-3.1-8b-instruct",
+            Self::Mock { .. } => "mock",
+        }
+    }
+}
+
 impl Default for LlmSpec {
     fn default() -> Self {
         Self::Mock {
@@ -610,6 +623,22 @@ pub struct VariantSpec {
 }
 
 impl VariantSpec {
+    #[must_use]
+    pub fn execution_hash(&self) -> String {
+        content_hash(&serde_json::json!({
+            "id": &self.id,
+            "model": &self.model,
+            "system_prompt": &self.system_prompt,
+            "memory": &self.memory,
+            "skills": &self.skills,
+            "guards_file": &self.guards_file,
+            "guards": &self.guards,
+            "mutation": &self.mutation,
+            "tool_surface": &self.tool_surface,
+            "agent_version": &self.agent_version,
+        }))
+    }
+
     /// Hash of all variant inputs visible on the model wire at turn 0 (model, prompts, memory,
     /// skills, wire mutations, catalog-visible tool surface, and agent version), excluding
     /// invocation-only runtime guards and `tool_surface.error_envelope_hint`.
