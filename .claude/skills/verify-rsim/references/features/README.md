@@ -15,7 +15,8 @@ to estimate wall time.
 observed, that no scheduled pair is reported missing, that no decision was
 requested, and that one source carries neither an interval nor an approval. It also checks the
 [evaluation scope](report.md#evaluation-scope): every episode and pair in
-these fixtures is end to end.
+these fixtures is end to end, and every `tool_calls[]` entry in `episodes.jsonl`
+carries a zero-based integer `turn` (legacy saved records without `turn` default to `0`).
 
 - [Compare refund agents](showcase.md)
 - [Dispatch issue tools](dispatch.md)
