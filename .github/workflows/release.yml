@@ -9,6 +9,14 @@ on:
         description: Build and pack without publishing
         type: boolean
         default: true
+      publish_github_packages:
+        description: Also publish to GitHub Packages
+        type: boolean
+        default: false
+      notify_core:
+        description: Also dispatch the downstream runner release
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -268,7 +276,7 @@ jobs:
   npm:
     name: Publish GitHub Packages
     needs: [version, pack]
-    if: needs.version.outputs.publish == 'true'
+    if: needs.version.outputs.publish == 'true' && (github.event_name == 'push' || inputs.publish_github_packages == true)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -405,7 +413,7 @@ jobs:
 
   cdn-production:
     name: Publish production installer (get.runtype.com)
-    needs: [version, build, cdn-staging]
+    needs: [version, build, cdn-staging, release]
     if: needs.version.outputs.publish == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -463,7 +471,7 @@ jobs:
   notify-core:
     name: Notify runtypelabs/core to repin hosted container
     needs: [version, release]
-    if: needs.version.outputs.publish == 'true'
+    if: needs.version.outputs.publish == 'true' && (github.event_name == 'push' || inputs.notify_core == true)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
