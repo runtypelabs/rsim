@@ -22,6 +22,8 @@ pub mod decision;
 pub mod diagnose;
 pub mod episode;
 pub mod evidence;
+#[cfg(unix)]
+pub mod file_limit;
 pub mod forecast;
 pub mod frozen_grading;
 pub mod frozen_user;

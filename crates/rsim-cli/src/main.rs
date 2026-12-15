@@ -467,6 +467,8 @@ fn install_signal_handler(reraise_term: bool) -> CancellationToken {
 #[tokio::main]
 async fn main() -> ExitCode {
     let cli = Cli::parse();
+    #[cfg(unix)]
+    rsim_core::file_limit::raise_open_file_limit();
     match Box::pin(dispatch(cli)).await {
         Ok(code) => code,
         Err(err) => {
