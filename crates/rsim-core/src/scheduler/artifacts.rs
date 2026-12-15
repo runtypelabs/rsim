@@ -2,16 +2,16 @@ use crate::evidence::failed_critical;
 use crate::grader::GradeStatus;
 use crate::pack::{EpisodeRecord, SimPack};
 use anyhow::{Context, Result};
-use std::fs::{self, File};
-use std::io::{BufWriter, Write};
+use std::fs::{self, File, OpenOptions};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 pub(super) struct EpisodeLog {
     run_dir: PathBuf,
     partial: PathBuf,
     staged_packs: PathBuf,
-    file: Option<BufWriter<File>>,
-    packs: Vec<String>,
+    file: Option<File>,
+    written: u64,
     saved: usize,
     sample_failure: Option<String>,
 }
@@ -23,24 +23,30 @@ impl EpisodeLog {
             partial: run_dir.join(format!("episodes.{run_id}.partial.jsonl")),
             staged_packs: run_dir.join(format!("packs.{run_id}.partial")),
             file: None,
-            packs: Vec::new(),
+            written: 0,
             saved: 0,
             sample_failure: None,
         }
     }
 
     pub(super) fn append(&mut self, episode: &EpisodeRecord) -> Result<()> {
+        let mut line = serde_json::to_vec(episode)?;
+        line.push(b'\n');
         let file = match &mut self.file {
             Some(file) => file,
-            None => self
-                .file
-                .insert(BufWriter::new(File::create_new(&self.partial).with_context(|| format!("create {}", self.partial.display()))?)),
+            None => self.file.insert(
+                OpenOptions::new()
+                    .append(true)
+                    .create_new(true)
+                    .open(&self.partial)
+                    .with_context(|| format!("create {}", self.partial.display()))?,
+            ),
         };
-        serde_json::to_writer(&mut *file, episode)
-            .map_err(std::io::Error::from)
-            .and_then(|()| writeln!(file))
-            .and_then(|()| file.flush())
-            .with_context(|| format!("write {}", self.partial.display()))?;
+        if let Err(error) = file.write_all(&line) {
+            let _ = file.set_len(self.written);
+            return Err(error).with_context(|| format!("write {}", self.partial.display()));
+        }
+        self.written += line.len() as u64;
         self.saved += 1;
         Ok(())
     }
@@ -54,14 +60,13 @@ impl EpisodeLog {
             || (episode.grade.status == GradeStatus::Graded && !episode.grade.passed)
             || failed_critical(&episode.grade.assertions);
         if failed && self.sample_failure.is_none() {
-            self.sample_failure = Some(name.clone());
+            self.sample_failure = Some(name);
         }
-        self.packs.push(name);
         Ok(())
     }
 
     pub(super) fn abandon(self, error: anyhow::Error) -> anyhow::Error {
-        if !self.packs.is_empty() {
+        if self.staged_packs.is_dir() {
             let _ = fs::remove_dir_all(&self.staged_packs);
         }
         if self.saved == 0 {
@@ -79,11 +84,12 @@ impl EpisodeLog {
             File::create(&episodes).with_context(|| format!("create {}", episodes.display()))?;
         }
         let packs = self.run_dir.join("packs");
-        for name in &self.packs {
-            let path = packs.join(name);
-            fs::rename(self.staged_packs.join(name), &path).with_context(|| format!("write simpack {}", path.display()))?;
-        }
-        if !self.packs.is_empty() {
+        if self.staged_packs.is_dir() {
+            for entry in fs::read_dir(&self.staged_packs)? {
+                let entry = entry?;
+                let path = packs.join(entry.file_name());
+                fs::rename(entry.path(), &path).with_context(|| format!("write simpack {}", path.display()))?;
+            }
             fs::remove_dir(&self.staged_packs).with_context(|| format!("remove {}", self.staged_packs.display()))?;
         }
         Ok(self.sample_failure.map(|name| packs.join(name).display().to_string()))

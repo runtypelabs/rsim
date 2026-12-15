@@ -868,7 +868,10 @@ pub async fn execute_run_observed(
                     let cached = match cached {
                         Ok(episode) => episode,
                         Err(error) => {
-                            task_error.get_or_insert(error);
+                            if task_error.is_none() {
+                                task_error = Some(error);
+                                futs.abort_all();
+                            }
                             continue;
                         }
                     };
@@ -1125,7 +1128,10 @@ pub async fn execute_run_observed(
             let rec = match rec {
                 Ok(episode) => episode,
                 Err(error) => {
-                    task_error.get_or_insert(error);
+                    if task_error.is_none() {
+                        task_error = Some(error);
+                        futs.abort_all();
+                    }
                     continue;
                 }
             };

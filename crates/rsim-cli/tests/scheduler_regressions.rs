@@ -657,6 +657,59 @@ async fn freed_slots_start_later_trials_while_an_earlier_episode_is_blocked() {
     assert_eq!(trials, [0, 1, 1, 2, 2, 3, 3], "every other episode finishes while the first one is blocked");
 }
 
+#[test]
+fn cells_that_share_a_pack_name_still_complete() {
+    let mut f = Fixture::new();
+    f.1["variants"][0]["id"] = json!("a_b");
+    f.1["variants"][1]["id"] = json!("a");
+    let mut other = f.1["scenarios"][0].clone();
+    f.1["scenarios"][0]["id"] = json!("c");
+    other["id"] = json!("b_c");
+    f.1["scenarios"].as_array_mut().unwrap().push(other);
+    assert_eq!(f.report()["completed_episodes"], 4);
+    assert_eq!(f.episodes().len(), 4);
+    assert_eq!(fs::read_dir(f.0.join("out/packs")).unwrap().count(), 3);
+}
+
+#[tokio::test]
+async fn a_failed_write_stops_the_episodes_still_running() {
+    use rsim_core::scheduler::{RunDelivery, RunObserver, RunOptions, execute_run_observed};
+    let mut f = Fixture::new();
+    f.1["concurrency"] = json!(2);
+    let spec = serde_json::from_value(f.1.clone()).unwrap();
+    let out = f.0.join("out");
+    let opts = RunOptions {
+        use_cache: false,
+        save_simpacks: true,
+        output_dir: out.clone(),
+        quiet: true,
+        spec_dir: None,
+        cancel: None,
+        unused_scenarios: 0,
+        causal_prefix_reuse: false,
+    };
+    let blocked = out.clone();
+    let observer = RunObserver {
+        delivery: RunDelivery::Records,
+        on_event: Box::new(|_| Box::pin(std::future::ready(()))),
+        on_episode_progress: Some(std::sync::Arc::new(move |progress| {
+            if progress.variant_id == "candidate" {
+                return Box::pin(std::future::pending());
+            }
+            let pack = format!("packs.{}.partial/control_s1_t0.simpack.json", progress.run_id);
+            fs::create_dir_all(blocked.join(pack)).unwrap();
+            Box::pin(std::future::ready(()))
+        })),
+    };
+    let bindings = rsim_core::scheduler::HostedBindings::default();
+    let run = execute_run_observed(&spec, &opts, None, Some(observer), Default::default(), &[], bindings);
+    let result = tokio::time::timeout(std::time::Duration::from_secs(20), run).await.expect("the stuck episode must be stopped");
+    assert!(format!("{:#}", result.expect_err("the write should fail the run")).contains("write simpack"));
+    assert!(!out.join("episodes.jsonl").exists());
+    assert_eq!(fs::read_dir(out.join("packs")).unwrap().count(), 0);
+    assert!(fs::read_dir(&out).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().starts_with("packs.")));
+}
+
 #[tokio::test]
 async fn finished_episodes_reach_disk_before_the_run_ends_and_leave_memory() {
     use rsim_core::scheduler::{RunDelivery, RunEvent, RunObserver, RunOptions, execute_run_observed};
