@@ -11,6 +11,7 @@ mod episode_continuation;
 mod evaluation_scope;
 mod evidence_budget;
 mod execution_plan;
+mod file_limit;
 mod guards_input;
 mod import_draft;
 mod missing_results;

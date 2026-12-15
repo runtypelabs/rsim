@@ -24,6 +24,8 @@ struct Args {
 #[tokio::main]
 async fn main() -> Result<()> {
     let args = Args::parse();
+    #[cfg(unix)]
+    rsim_core::file_limit::raise_open_file_limit();
     let host = args.host.or_else(|| std::env::var("HOST").ok()).unwrap_or_else(|| "0.0.0.0".to_string());
     let port = args.port.or_else(|| std::env::var("PORT").ok().and_then(|s| s.parse().ok())).unwrap_or(8080);
     let data_dir = args
