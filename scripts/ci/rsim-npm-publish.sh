@@ -26,10 +26,10 @@ publish() {
 }
 
 wait_until_served() {
-  local tarball=$1 name status attempt
+  local tarball=$1 deadline=$2 name status
   name=$(tar -xOf "$tarball" package/package.json | jq -er '.name') || return 1
-  for ((attempt = 1; attempt <= ${SERVE_ATTEMPTS:-60}; attempt++)); do
-    status=$(curl -sS -o /dev/null -w '%{http_code}' "$registry/${name/\//%2f}/$version") || status=
+  while ((SECONDS < deadline)); do
+    status=$(curl -sS --max-time 20 -o /dev/null -w '%{http_code}' "$registry/${name/\//%2f}/$version") || status=
     [[ "$status" = 200 ]] && return 0
     sleep "${SERVE_DELAY:-10}"
   done
@@ -53,7 +53,8 @@ for i in "${!pids[@]}"; do
 done
 [[ "$failed" -eq 0 ]] || { echo "::error::A platform package failed, so the launcher was not published"; exit 1; }
 # npm can take minutes to serve a new version, and a launcher without its platform package does not run.
+deadline=$((SECONDS + ${SERVE_TIMEOUT:-900}))
 for tarball in "${platforms[@]}"; do
-  wait_until_served "$tarball"
+  wait_until_served "$tarball" "$deadline"
 done
 publish "${launchers[0]}"

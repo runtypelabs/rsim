@@ -13,11 +13,12 @@ SCRIPT = Path(__file__).with_name("rsim-npm-publish.sh")
 VERSION = "0.8.0"
 PLATFORMS = ["rsim-a", "rsim-b", "rsim-c", "rsim-d", "rsim-e"]
 CURL = """#!/usr/bin/env bash
+echo "$*" >> "$REGISTRY/requests"
 while [ $# -gt 0 ]; do [ "$1" = -o ] && out=$2; url=$1; shift; done
 name=${url%/*}; name=${name##*%2f}
-if [ "$name" = "${SLOW:-}" ] && [ -f "$REGISTRY/attempts" ]; then
-  echo check >> "$REGISTRY/checks"
-  [ "$(wc -l < "$REGISTRY/checks")" -lt "${SERVED_AFTER:-99}" ] || echo '{}' > "$REGISTRY/$name.json"
+if [[ " ${SLOW:-} " = *" $name "* ]] && [ "$out" = /dev/null ]; then
+  echo check >> "$REGISTRY/$name.checks"
+  [ "$(wc -l < "$REGISTRY/$name.checks")" -lt "${SERVED_AFTER:-9999}" ] || echo '{}' > "$REGISTRY/$name.json"
 fi
 if [ -f "$REGISTRY/$name.json" ]; then cp "$REGISTRY/$name.json" "$out"; printf 200; else printf 404; fi
 """
@@ -25,7 +26,7 @@ NPM = """#!/usr/bin/env bash
 name=$(basename "$2" .tgz)
 echo "$name" >> "$REGISTRY/attempts"
 [ "$name" != "${FAIL:-}" ] || exit 1
-[ "$name" = "${SLOW:-}" ] || echo '{}' > "$REGISTRY/$name.json"
+[[ " ${SLOW:-} " = *" $name "* ]] || echo '{}' > "$REGISTRY/$name.json"
 """
 
 
@@ -58,7 +59,7 @@ class PublishTest(unittest.TestCase):
 
     def publish(self, **extra):
         env = {**os.environ, "PATH": f"{self.root / 'bin'}:{os.environ['PATH']}",
-               "REGISTRY": str(self.root / "registry"), "VERSION": VERSION, "SERVE_ATTEMPTS": "5", "SERVE_DELAY": "0", **extra}
+               "REGISTRY": str(self.root / "registry"), "VERSION": VERSION, "SERVE_TIMEOUT": "5", "SERVE_DELAY": "0.1", **extra}
         result = subprocess.run(["bash", SCRIPT, "packed"], cwd=self.root, env=env, text=True, capture_output=True)
         log = self.root / "registry" / "attempts"
         return result, log.read_text().split() if log.exists() else []
@@ -78,13 +79,26 @@ class PublishTest(unittest.TestCase):
         result, attempts = self.publish(SLOW="rsim-c", SERVED_AFTER="3")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(attempts[5:], ["rsim"])
-        self.assertGreaterEqual(len((self.root / "registry/checks").read_text().split()), 3)
+        self.assertGreaterEqual(len((self.root / "registry/rsim-c.checks").read_text().split()), 3)
 
     def test_a_platform_npm_never_serves_blocks_the_launcher(self):
         result, attempts = self.publish(SLOW="rsim-c")
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(sorted(attempts), PLATFORMS)
         self.assertIn("does not serve it yet", result.stdout)
+
+    def test_every_wait_request_has_a_time_limit(self):
+        self.publish()
+        waits = [line for line in (self.root / "registry/requests").read_text().splitlines() if "/dev/null" in line]
+        self.assertEqual(len(waits), 5)
+        self.assertTrue(all("--max-time 20 " in line for line in waits), waits)
+
+    def test_all_platforms_share_one_deadline(self):
+        # Each package needs about 3 seconds: either fits in 5 seconds alone, but not both.
+        result, attempts = self.publish(SLOW="rsim-a rsim-b", SERVED_AFTER="4", SERVE_DELAY="1", SERVE_TIMEOUT="5")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(sorted(attempts), PLATFORMS)
+        self.assertIn("rsim-b@0.8.0 but does not serve it yet", result.stdout)
 
     def test_a_rerun_skips_identical_packages(self):
         self.register("rsim-a", (self.root / "packed/platform/rsim-a.tgz").read_bytes())
