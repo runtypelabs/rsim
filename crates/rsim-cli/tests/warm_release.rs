@@ -144,7 +144,7 @@ fn chat_reply() -> Value {
 }
 
 #[test]
-fn anthropic_warm_up_releases_the_run_at_the_first_output_token() {
+fn anthropic_warm_up_releases_the_run_when_generation_starts() {
     let provider = Provider::default();
     let episodes = run(
         &provider,
@@ -161,10 +161,10 @@ fn anthropic_warm_up_releases_the_run_at_the_first_output_token() {
                 &json!({"type":"message_start","message":{"id":"m","type":"message","role":"assistant","model":"test-model",
                     "content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":10,"output_tokens":1}}}),
             );
-            send_event(stream, &json!({"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}));
             provider.settle_before_release();
-            send_event(stream, &json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"ans"}}));
+            send_event(stream, &json!({"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}));
             provider.wait_for_overlap();
+            send_event(stream, &json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"ans"}}));
             send_event(stream, &json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"wer"}}));
             send_event(stream, &json!({"type":"content_block_stop","index":0}));
             send_event(stream, &json!({"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":2}}));
@@ -172,7 +172,7 @@ fn anthropic_warm_up_releases_the_run_at_the_first_output_token() {
         },
         |spec, url| spec["llm"] = json!({"kind":"anthropic","base_url":url,"api_key_env":"RSIM_WARM_KEY"}),
     );
-    assert_released_at_first_token(&provider, &episodes);
+    assert_released_at_first_output(&provider, &episodes);
 }
 
 fn send_chunk(stream: &mut TcpStream, chunk: &Value) {
@@ -186,16 +186,16 @@ fn stream_chat_leader(provider: &Provider, stream: &mut TcpStream, body: &Value)
     }
     assert_eq!(body["stream_options"]["include_usage"], true);
     head(stream, "200 OK", "text/event-stream");
-    send_chunk(stream, &json!({"choices":[{"index":0,"delta":{"role":"assistant","content":""}}]}));
     provider.settle_before_release();
-    send_chunk(stream, &json!({"choices":[{"index":0,"delta":{"content":"ans"}}]}));
+    send_chunk(stream, &json!({"choices":[{"index":0,"delta":{"role":"assistant","content":""}}]}));
     provider.wait_for_overlap();
+    send_chunk(stream, &json!({"choices":[{"index":0,"delta":{"content":"ans"}}]}));
     send_chunk(stream, &json!({"choices":[{"index":0,"delta":{"content":"wer"},"finish_reason":"stop"}]}));
     send_chunk(stream, &json!({"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":2}}));
     write!(stream, "data: [DONE]\n\n").unwrap();
 }
 
-fn assert_released_at_first_token(provider: &Provider, episodes: &[Value]) {
+fn assert_released_at_first_output(provider: &Provider, episodes: &[Value]) {
     for episode in episodes {
         assert_eq!(episode["turns"][0]["assistant_reply"], "answer");
         assert_eq!((&episode["usage"]["input_tokens"], &episode["usage"]["output_tokens"]), (&json!(10), &json!(2)));
@@ -206,16 +206,16 @@ fn assert_released_at_first_token(provider: &Provider, episodes: &[Value]) {
 }
 
 #[test]
-fn chat_warm_up_releases_the_run_at_the_first_output_token() {
+fn chat_warm_up_releases_the_run_when_generation_starts() {
     let provider = Provider::default();
     let episodes = run(&provider, stream_chat_leader, |spec, url| {
         spec["llm"] = json!({"kind":"open_ai","base_url":url,"api_key_env":"RSIM_WARM_KEY"});
     });
-    assert_released_at_first_token(&provider, &episodes);
+    assert_released_at_first_output(&provider, &episodes);
 }
 
 #[test]
-fn an_external_agent_releases_the_run_at_its_first_output_token() {
+fn an_external_agent_releases_the_run_when_generation_starts() {
     let provider = Provider::default();
     let episodes = run(&provider, stream_chat_leader, |spec, url| {
         spec["llm"] = json!({"kind":"open_ai","base_url":url,"api_key_env":"RSIM_WARM_KEY"});
@@ -229,7 +229,7 @@ fn an_external_agent_releases_the_run_at_its_first_output_token() {
         ";
         spec["target"] = json!({"kind":"cli_command","command":["node","--input-type=module","-e",program]});
     });
-    assert_released_at_first_token(&provider, &episodes);
+    assert_released_at_first_output(&provider, &episodes);
 }
 
 #[test]

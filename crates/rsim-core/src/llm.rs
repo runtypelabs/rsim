@@ -843,7 +843,7 @@ async fn read_reply(
         if let Err(reason) = reply.push(&chunk?) {
             return Ok(Err(reason));
         }
-        if reply.has_output() {
+        if reply.started() {
             ready.signal();
         }
     }

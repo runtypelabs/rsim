@@ -290,7 +290,7 @@ pub(crate) struct StreamedReply {
     message: JsonValue,
     tool_calls: BTreeMap<(usize, usize), Map<String, JsonValue>>,
     tool_inputs: BTreeMap<usize, String>,
-    has_output: bool,
+    started: bool,
     ended: bool,
 }
 
@@ -302,13 +302,13 @@ impl StreamedReply {
             message: if protocol == WireProtocol::OpenAiChat { json!({"choices": []}) } else { JsonValue::Null },
             tool_calls: BTreeMap::new(),
             tool_inputs: BTreeMap::new(),
-            has_output: false,
+            started: false,
             ended: false,
         }
     }
 
-    pub(crate) fn has_output(&self) -> bool {
-        self.has_output
+    pub(crate) fn started(&self) -> bool {
+        self.started
     }
 
     pub(crate) fn push(&mut self, chunk: &[u8]) -> Result<(), String> {
@@ -366,7 +366,7 @@ impl StreamedReply {
 
     fn apply_response(&mut self, event: &JsonValue) {
         let kind = event["type"].as_str().unwrap_or_default();
-        self.has_output |= kind == "response.output_item.added" || kind.ends_with(".delta");
+        self.started |= kind == "response.output_item.added" || kind.ends_with(".delta");
         if matches!(kind, "response.completed" | "response.incomplete" | "response.failed") {
             self.message = event["response"].clone();
             self.ended = true;
@@ -379,6 +379,7 @@ impl StreamedReply {
             reply.insert(key.clone(), if key == "object" { json!("chat.completion") } else { value.clone() });
         }
         for part in event.list("choices") {
+            self.started = true;
             let index = part.stream_index();
             let choices = self.message["choices"].as_array_mut().ok_or("chat stream lost its choices")?;
             if index > choices.len() {
@@ -394,10 +395,6 @@ impl StreamedReply {
                     "delta" => {
                         let mut delta = value.clone();
                         let calls = delta.as_object_mut().and_then(|delta| delta.remove("tool_calls"));
-                        self.has_output |= calls.is_some()
-                            || delta.as_object().into_iter().flatten().any(|(key, value)| {
-                                key != "role" && value.as_str().map_or_else(|| !value.is_null(), |text| !text.is_empty())
-                            });
                         if let Some(message) = choice.get_mut("message").and_then(JsonValue::as_object_mut) {
                             merge_delta(message, &delta);
                         }
@@ -427,9 +424,9 @@ impl StreamedReply {
                     return Err(format!("stream content block out of order: {event}"));
                 }
                 blocks.push(event["content_block"].clone());
+                self.started = true;
             }
             Some("content_block_delta") => {
-                self.has_output = true;
                 let (index, block) = self.block(event)?;
                 let mut tool_input = None;
                 for (key, value) in event["delta"].as_object().into_iter().flatten().filter(|(key, _)| *key != "type") {
@@ -726,24 +723,22 @@ mod tests {
     }
 
     #[test]
-    fn only_generated_output_counts_as_the_first_token() {
+    fn a_reply_starts_when_the_model_begins_generating() {
         use WireProtocol::{AnthropicMessages, OpenAiChat, OpenAiResponses};
-        let chat = |delta: JsonValue| json!({"choices": [{"index": 0, "delta": delta}]});
         for (protocol, before, first) in [
             (
                 AnthropicMessages,
-                json!({"type": "message_start", "message": {"content": [{"type": "text", "text": ""}]}}),
-                json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "a"}}),
+                json!({"type": "message_start", "message": {"content": []}}),
+                json!({"type": "content_block_start", "index": 0, "content_block": {"type": "thinking", "thinking": ""}}),
             ),
-            (OpenAiChat, chat(json!({"role": "assistant", "content": ""})), chat(json!({"content": "a"}))),
-            (OpenAiChat, chat(json!({"role": "assistant"})), chat(json!({"tool_calls": [{"index": 0, "id": "t"}]}))),
+            (OpenAiChat, json!({"choices": []}), json!({"choices": [{"index": 0, "delta": {"role": "assistant", "content": ""}}]})),
             (OpenAiResponses, json!({"type": "response.created"}), json!({"type": "response.output_item.added"})),
         ] {
             let mut reply = StreamedReply::new(protocol);
             reply.push(format!("data: {before}\n\n").as_bytes()).unwrap();
-            assert!(!reply.has_output(), "{before}");
+            assert!(!reply.started(), "{before}");
             reply.push(format!("data: {first}\n\n").as_bytes()).unwrap();
-            assert!(reply.has_output(), "{first}");
+            assert!(reply.started(), "{first}");
         }
     }
 
