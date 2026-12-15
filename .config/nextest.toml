@@ -26,3 +26,19 @@ timing-sensitive = { max-threads = 1 }
 [[profile.default.overrides]]
 filter = "test(/^sigterm::/)"
 test-group = "timing-sensitive"
+
+# Each full calibration suite already uses every available CPU. Running them
+# together on macOS can exhaust the 90 s test deadline.
+[[profile.ci.overrides]]
+platform = 'cfg(target_os = "macos")'
+filter = '''
+    test(/^statistical_validation::the_fast_validation_suite_passes/) |
+    test(/^calibration::validation_tests::(the_fast_suite_passes|reported_extremes_keep)/)
+'''
+threads-required = "num-cpus"
+
+# Keep the worker's 15 s readiness window clear of concurrent Node cold starts.
+[[profile.ci.overrides]]
+platform = 'cfg(windows)'
+filter = "test(=episode_continuation::legacy_process_fork_restores_consumed_fault_from_tool_rounds)"
+threads-required = "num-cpus"
