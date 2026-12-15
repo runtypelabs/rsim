@@ -288,6 +288,7 @@ pub(crate) struct StreamedReply {
     protocol: WireProtocol,
     frames: FrameBuffer,
     message: JsonValue,
+    choices: BTreeMap<usize, Map<String, JsonValue>>,
     tool_calls: BTreeMap<(usize, usize), Map<String, JsonValue>>,
     tool_inputs: BTreeMap<usize, String>,
     started: bool,
@@ -299,7 +300,8 @@ impl StreamedReply {
         Self {
             protocol,
             frames: FrameBuffer::default(),
-            message: if protocol == WireProtocol::OpenAiChat { json!({"choices": []}) } else { JsonValue::Null },
+            message: if protocol == WireProtocol::OpenAiChat { json!({}) } else { JsonValue::Null },
+            choices: BTreeMap::new(),
             tool_calls: BTreeMap::new(),
             tool_inputs: BTreeMap::new(),
             started: false,
@@ -328,12 +330,16 @@ impl StreamedReply {
                 Err(err) => return Err(format!("invalid streamed tool input: {err}")),
             }
         }
-        for ((choice, _), call) in std::mem::take(&mut self.tool_calls) {
-            let message = &mut self.message["choices"][choice]["message"];
-            match message.get_mut("tool_calls").and_then(JsonValue::as_array_mut) {
-                Some(calls) => calls.push(JsonValue::Object(call)),
-                None => message["tool_calls"] = json!([call]),
+        for ((index, _), call) in std::mem::take(&mut self.tool_calls) {
+            if let Some(message) = self.choices.get_mut(&index).and_then(|choice| choice.get_mut("message")) {
+                match message.get_mut("tool_calls").and_then(JsonValue::as_array_mut) {
+                    Some(calls) => calls.push(JsonValue::Object(call)),
+                    None => message["tool_calls"] = json!([call]),
+                }
             }
+        }
+        if self.protocol == WireProtocol::OpenAiChat {
+            self.message["choices"] = self.choices.into_values().map(JsonValue::Object).collect();
         }
         Ok(self.message)
     }
@@ -381,14 +387,14 @@ impl StreamedReply {
         for part in event.list("choices") {
             self.started = true;
             let index = part.stream_index();
-            let choices = self.message["choices"].as_array_mut().ok_or("chat stream lost its choices")?;
-            if index > choices.len() {
-                return Err(format!("stream choice out of order: {part}"));
-            }
-            if index == choices.len() {
-                choices.push(json!({"index": index, "message": {"role": "assistant", "content": null}, "finish_reason": null}));
-            }
-            let choice = choices[index].as_object_mut().ok_or("chat stream lost a choice")?;
+            let choice = self.choices.entry(index).or_insert_with(|| {
+                let message = json!({"role": "assistant", "content": null});
+                Map::from_iter([
+                    ("index".to_string(), json!(index)),
+                    ("message".to_string(), message),
+                    ("finish_reason".to_string(), JsonValue::Null),
+                ])
+            });
             for (key, value) in part.as_object().into_iter().flatten() {
                 match key.as_str() {
                     "index" => {}
@@ -404,10 +410,7 @@ impl StreamedReply {
                             merge_delta(self.tool_calls.entry((index, call.stream_index())).or_default(), &part);
                         }
                     }
-                    _ => {
-                        self.ended |= key == "finish_reason" && !value.is_null();
-                        merge_delta(choice, &json!({key: value}));
-                    }
+                    _ => merge_delta(choice, &json!({key: value})),
                 }
             }
         }
@@ -720,6 +723,29 @@ mod tests {
             assert_eq!(assemble_as(WireProtocol::OpenAiChat, &chat, chunk).unwrap(), expected);
             assert_eq!(assemble_as(WireProtocol::OpenAiResponses, &responses, chunk).unwrap(), response);
         }
+    }
+
+    #[test]
+    fn streamed_chat_choices_may_arrive_in_any_order() {
+        let part = |index: usize, text: &str, stop: JsonValue| {
+            let call = json!([{"index": 0, "id": text, "function": {"name": text}}]);
+            let delta = json!({"content": text, "tool_calls": call});
+            format!("data: {}\n\n", json!({"choices": [{"index": index, "delta": delta, "finish_reason": stop}]}))
+        };
+        let stream = part(1, "one", json!("stop")) + &part(0, "zero", json!("length")) + "data: [DONE]\n\n";
+        let reply = assemble_as(WireProtocol::OpenAiChat, &stream, 7).unwrap();
+        for (index, text, stop) in [(0, "zero", "length"), (1, "one", "stop")] {
+            let choice = &reply["choices"][index];
+            assert_eq!((&choice["index"], &choice["finish_reason"]), (&json!(index), &json!(stop)));
+            assert_eq!((&choice["message"]["content"], &choice["message"]["tool_calls"][0]["id"]), (&json!(text), &json!(text)));
+        }
+    }
+
+    #[test]
+    fn a_chat_stream_cut_before_done_is_an_error() {
+        let stream = format!("data: {}\n\n", json!({"choices": [{"index": 0, "delta": {"content": "a"}, "finish_reason": "stop"}]}));
+        assert_eq!(assemble_as(WireProtocol::OpenAiChat, &stream, 9).unwrap_err(), "stream ended before its final event");
+        assert!(assemble_as(WireProtocol::OpenAiChat, &(stream + "data: [DONE]\n\n"), 9).is_ok());
     }
 
     #[test]
