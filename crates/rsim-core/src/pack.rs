@@ -458,6 +458,7 @@ pub async fn fork_simpack_at_turn(
         seed,
         clock_now: None,
         cache_scope_key: None,
+        prefix_ready: None,
         guards: &variant.guards,
         shared_entity_guards: None,
         world_template: &world_template,

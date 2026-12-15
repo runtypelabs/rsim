@@ -25,6 +25,7 @@ mod statistical_validation;
 mod step_replay_drift;
 mod unix_primitives;
 mod validators_and_diagnose;
+mod warm_release;
 
 #[test]
 fn every_test_file_is_listed_as_a_module() {

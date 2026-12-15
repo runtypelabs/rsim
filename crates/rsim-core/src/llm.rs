@@ -3,8 +3,11 @@ use crate::json::JsonExt;
 use crate::mutate::WireProtocol;
 use crate::rate_limit::{ProviderRateLimiter, RateLimitTelemetry};
 use crate::spec::{DEFAULT_LLM_TIMEOUT_SECS, LlmSpec, MockRule};
+use crate::sse::{StreamedReply, streamed_request};
 use crate::sync::LockExt;
+use crate::warm::PrefixReady;
 use anyhow::{Context, Result, anyhow};
+use futures::StreamExt;
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
 use serde::{Deserialize, Serialize};
@@ -397,6 +400,24 @@ impl LlmBackend {
     }
 
     pub async fn chat_completions(&self, body: &JsonValue, seed: u64) -> Result<LlmResponse> {
+        self.chat(body, seed, None).await
+    }
+
+    pub(crate) async fn forward(
+        &self,
+        protocol: WireProtocol,
+        body: &JsonValue,
+        seed: u64,
+        ready: Option<&PrefixReady>,
+    ) -> Result<LlmResponse> {
+        match protocol {
+            WireProtocol::OpenAiChat => self.chat(body, seed, ready).await,
+            WireProtocol::OpenAiResponses => self.responses(body, seed, ready).await,
+            WireProtocol::AnthropicMessages => self.messages(body, seed, ready).await,
+        }
+    }
+
+    async fn chat(&self, body: &JsonValue, seed: u64, ready: Option<&PrefixReady>) -> Result<LlmResponse> {
         if let Some(client) = &self.inference {
             return Ok(client.send(crate::inference::Route::Chat, body, None).await?);
         }
@@ -404,11 +425,11 @@ impl LlmBackend {
             LlmSpec::Mock { base_latency_ms, jitter_ms, rate_limit_rpm, rules, .. } => {
                 self.mock_completion(body, seed, *base_latency_ms, *jitter_ms, *rate_limit_rpm, rules).await
             }
-            LlmSpec::OpenAi { base_url, api_key_env } => self.forward_openai(body, base_url, api_key_env).await,
+            LlmSpec::OpenAi { base_url, api_key_env } => self.forward_openai(body, base_url, api_key_env, ready).await,
             LlmSpec::Anthropic { base_url, api_key_env } => {
                 // Cross-provider translation: OpenAI Chat request -> Anthropic Messages -> OpenAI Chat response
                 let anth_req = openai_chat_to_anthropic_req(body);
-                let anth_resp = self.forward_anthropic(&anth_req, base_url, api_key_env).await?;
+                let anth_resp = self.forward_anthropic(&anth_req, base_url, api_key_env, ready).await?;
                 if anth_resp.rate_limited {
                     return Ok(anth_resp);
                 }
@@ -425,14 +446,14 @@ impl LlmBackend {
                     }
                 }
                 let api_key = self.resolve_key(api_key_env, &["PLATFORM_GOOGLE_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"])?;
-                self.forward_openai_with_key(&patched, base_url, &api_key, "google").await
+                self.forward_openai_with_key(&patched, base_url, (&api_key, "google"), ready).await
             }
             LlmSpec::CloudflareAi { account_id_env, api_token_env, model_override } => {
                 let acct = self.resolve_key(account_id_env, &["CF_ACCOUNT_ID", "CLOUDFLARE_ACCOUNT_ID"])?;
                 let tok = self.resolve_key(api_token_env, &["CLOUDFLARE_API_TOKEN", "CF_AI_GATEWAY_TOKEN"])?;
                 let base_url = format!("https://api.cloudflare.com/client/v4/accounts/{acct}/ai/v1");
                 let patched = compatible_chat_body(body, "@cf/", model_override.as_deref());
-                self.forward_openai_with_key(&patched, &base_url, &tok, "cloudflare_ai").await
+                self.forward_openai_with_key(&patched, &base_url, (&tok, "cloudflare_ai"), ready).await
             }
         }
     }
@@ -452,11 +473,15 @@ impl LlmBackend {
     /// Native Anthropic Messages API handler (`/v1/messages`), supporting live Anthropic
     /// passthrough and deterministic offline simulation.
     pub async fn anthropic_messages(&self, body: &JsonValue, seed: u64) -> Result<LlmResponse> {
+        self.messages(body, seed, None).await
+    }
+
+    async fn messages(&self, body: &JsonValue, seed: u64, ready: Option<&PrefixReady>) -> Result<LlmResponse> {
         if let LlmSpec::Anthropic { base_url, api_key_env } = &self.spec {
-            self.forward_anthropic(body, base_url, api_key_env).await
+            self.forward_anthropic(body, base_url, api_key_env, ready).await
         } else {
             let oai_req = anthropic_req_to_openai_chat(body);
-            let oai_resp = self.chat_completions(&oai_req, seed).await?;
+            let oai_resp = self.chat(&oai_req, seed, ready).await?;
             if oai_resp.rate_limited {
                 return Ok(oai_resp);
             }
@@ -466,11 +491,15 @@ impl LlmBackend {
 
     /// Native `OpenAI` Responses API handler (`/v1/responses`).
     pub async fn openai_responses(&self, body: &JsonValue, seed: u64) -> Result<LlmResponse> {
+        self.responses(body, seed, None).await
+    }
+
+    async fn responses(&self, body: &JsonValue, seed: u64, ready: Option<&PrefixReady>) -> Result<LlmResponse> {
         if let Some(client) = &self.inference {
             return Ok(client.send(crate::inference::Route::Responses, body, None).await?);
         }
         let LlmSpec::OpenAi { base_url, api_key_env } = &self.spec else {
-            let chat_resp = self.chat_completions(&responses_req_to_openai_chat(body), seed).await?;
+            let chat_resp = self.chat(&responses_req_to_openai_chat(body), seed, ready).await?;
             if chat_resp.rate_limited {
                 return Ok(chat_resp);
             }
@@ -482,8 +511,14 @@ impl LlmBackend {
             .resolve_key(api_key_env, &[])
             .with_context(|| format!("API key {api_key_env} must be supplied or set in env for OpenAI Responses backend"))?;
         let url = format!("{}/responses", base_url.trim_end_matches('/'));
-        let Some((resp, retries, backoff_ms)) =
-            self.send_with_retries(|| self.http.post(&url).bearer_auth(&api_key).json(body), "OpenAI Responses", "upstream HTTP").await?
+        let Some((resp, retries, backoff_ms)) = self
+            .send_with_retries(
+                |body| self.http.post(&url).bearer_auth(&api_key).json(body),
+                (WireProtocol::OpenAiResponses, body, ready),
+                "OpenAI Responses",
+                "upstream HTTP",
+            )
+            .await?
         else {
             return Ok(LlmResponse::rate_limited(json!({"error": {"message": "upstream rate limit"}}), 1000, start));
         };
@@ -491,7 +526,13 @@ impl LlmBackend {
         Ok(LlmResponse { retries, backoff_ms, ..LlmResponse::ok(resp, usage, start) })
     }
 
-    async fn forward_anthropic(&self, body: &JsonValue, base_url: &str, api_key_env: &str) -> Result<LlmResponse> {
+    async fn forward_anthropic(
+        &self,
+        body: &JsonValue,
+        base_url: &str,
+        api_key_env: &str,
+        ready: Option<&PrefixReady>,
+    ) -> Result<LlmResponse> {
         let start = Instant::now();
         let api_key = self
             .resolve_key(api_key_env, &[])
@@ -499,7 +540,8 @@ impl LlmBackend {
         let url = format!("{}/v1/messages", base_url.trim_end_matches('/'));
         let Some((resp, retries, backoff_ms)) = self
             .send_with_retries(
-                || self.http.post(&url).header("x-api-key", &api_key).header("anthropic-version", "2023-06-01").json(body),
+                |body| self.http.post(&url).header("x-api-key", &api_key).header("anthropic-version", "2023-06-01").json(body),
+                (WireProtocol::AnthropicMessages, body, ready),
                 "Anthropic",
                 "upstream Anthropic HTTP",
             )
@@ -514,14 +556,16 @@ impl LlmBackend {
 
     async fn send_with_retries(
         &self,
-        mut make_request: impl FnMut() -> reqwest::RequestBuilder,
+        make_request: impl Fn(&JsonValue) -> reqwest::RequestBuilder,
+        (protocol, body, ready): (WireProtocol, &JsonValue, Option<&PrefixReady>),
         provider: &str,
         http_error: &str,
     ) -> Result<Option<(JsonValue, u32, u64)>> {
         let mut retries: u32 = 0;
         let mut backoff_ms: u64 = 0;
+        let mut streamed = ready.map(|_| streamed_request(protocol, body));
         for attempt in 0..3usize {
-            let resp = match make_request().send().await {
+            let resp = match make_request(streamed.as_ref().unwrap_or(body)).send().await {
                 Ok(resp) => resp,
                 Err(err) if self.retry_timeouts && (err.is_timeout() || err.is_connect()) && attempt < 2 => {
                     let retry_in = Duration::from_millis(250 << attempt);
@@ -535,6 +579,10 @@ impl LlmBackend {
             let status = resp.status();
             if status.as_u16() == 429 {
                 return Ok(None);
+            }
+            if rejects_streaming(status) && attempt < 2 && streamed.take().is_some() {
+                retries = retries.saturating_add(1);
+                continue;
             }
             if !status.is_success() {
                 let txt = match resp.text().await {
@@ -561,8 +609,9 @@ impl LlmBackend {
                 }
                 return Err(anyhow!("{http_error} {status}: {txt}"));
             }
-            match resp.json::<JsonValue>().await {
-                Ok(json) => return Ok(Some((json, retries, backoff_ms))),
+            match read_reply(resp, protocol, ready).await {
+                Ok(Ok(json)) => return Ok(Some((json, retries, backoff_ms))),
+                Ok(Err(reason)) => return Err(anyhow!("{http_error} stream: {reason}")),
                 Err(err) if self.retry_timeouts && err.is_timeout() && attempt < 2 => {
                     let retry_in = Duration::from_millis(250 << attempt);
                     retries = retries.saturating_add(1);
@@ -576,12 +625,24 @@ impl LlmBackend {
         Err(anyhow!("no response from {provider}"))
     }
 
-    async fn forward_openai(&self, body: &JsonValue, base_url: &str, api_key_env: &str) -> Result<LlmResponse> {
+    async fn forward_openai(
+        &self,
+        body: &JsonValue,
+        base_url: &str,
+        api_key_env: &str,
+        ready: Option<&PrefixReady>,
+    ) -> Result<LlmResponse> {
         let api_key = self.resolve_key(api_key_env, &["PLATFORM_OPENAI_KEY", "OPENAI_API_KEY"])?;
-        self.forward_openai_with_key(body, base_url, &api_key, "openai").await
+        self.forward_openai_with_key(body, base_url, (&api_key, "openai"), ready).await
     }
 
-    async fn forward_openai_with_key(&self, body: &JsonValue, base_url: &str, api_key: &str, provider_tag: &str) -> Result<LlmResponse> {
+    async fn forward_openai_with_key(
+        &self,
+        body: &JsonValue,
+        base_url: &str,
+        (api_key, provider_tag): (&str, &str),
+        ready: Option<&PrefixReady>,
+    ) -> Result<LlmResponse> {
         let start = Instant::now();
         let url = format!("{}/chat/completions", base_url.trim_end_matches('/'));
         let model = body.text("model").unwrap_or("gpt-4o");
@@ -590,9 +651,10 @@ impl LlmBackend {
         let mut retries: u32 = 0;
         let mut backoff_ms: u64 = 0;
         let mut transport_retries: usize = 0;
+        let mut streamed = ready.map(|_| streamed_request(WireProtocol::OpenAiChat, body));
         for attempt in 0..6usize {
             let permit = self.rate_limiter.acquire(&bucket_key).await;
-            let resp = match self.http.post(&url).bearer_auth(api_key).json(body).send().await {
+            let resp = match self.http.post(&url).bearer_auth(api_key).json(streamed.as_ref().unwrap_or(body)).send().await {
                 Ok(resp) => resp,
                 Err(err) if self.retry_timeouts && (err.is_timeout() || err.is_connect()) && transport_retries < 2 && attempt < 5 => {
                     let retry_in = Duration::from_millis(250 << transport_retries);
@@ -607,6 +669,10 @@ impl LlmBackend {
             };
             let status = resp.status();
             let headers = resp.headers().clone();
+            if rejects_streaming(status) && attempt < 5 && streamed.take().is_some() {
+                retries = retries.saturating_add(1);
+                continue;
+            }
 
             let retry_in = if matches!(status.as_u16(), 429 | 529) {
                 let dur = self.rate_limiter.on_rate_limit(&bucket_key, attempt, &headers);
@@ -639,8 +705,9 @@ impl LlmBackend {
                 }
                 self.rate_limiter.on_rate_limit(&bucket_key, attempt, &headers)
             } else {
-                let parsed = match resp.json::<JsonValue>().await {
-                    Ok(parsed) => parsed,
+                let parsed = match read_reply(resp, WireProtocol::OpenAiChat, ready).await {
+                    Ok(Ok(parsed)) => parsed,
+                    Ok(Err(reason)) => return Err(anyhow!("upstream {provider_tag} stream: {reason}")),
                     Err(err) if self.retry_timeouts && err.is_timeout() && transport_retries < 2 && attempt < 5 => {
                         let retry_in = Duration::from_millis(250 << transport_retries);
                         transport_retries += 1;
@@ -757,6 +824,32 @@ impl LlmBackend {
 }
 
 /// A Chat body for an OpenAI-compatible provider that rejects `prompt_cache_key` and only serves models with `model_prefix`.
+fn rejects_streaming(status: reqwest::StatusCode) -> bool {
+    matches!(status.as_u16(), 400 | 422)
+}
+
+async fn read_reply(
+    resp: reqwest::Response,
+    protocol: WireProtocol,
+    ready: Option<&PrefixReady>,
+) -> std::result::Result<std::result::Result<JsonValue, String>, reqwest::Error> {
+    let content_type = resp.headers().get(reqwest::header::CONTENT_TYPE).and_then(|v| v.to_str().ok());
+    let Some(ready) = ready.filter(|_| content_type.is_some_and(|v| v.starts_with("text/event-stream"))) else {
+        return resp.json().await.map(Ok);
+    };
+    let mut reply = StreamedReply::new(protocol);
+    let mut chunks = resp.bytes_stream();
+    while let Some(chunk) = chunks.next().await {
+        if let Err(reason) = reply.push(&chunk?) {
+            return Ok(Err(reason));
+        }
+        if reply.has_output() {
+            ready.signal();
+        }
+    }
+    Ok(reply.finish())
+}
+
 fn compatible_chat_body(body: &JsonValue, model_prefix: &str, model_override: Option<&str>) -> JsonValue {
     let mut patched = body.clone();
     if let Some(obj) = patched.as_object_mut() {

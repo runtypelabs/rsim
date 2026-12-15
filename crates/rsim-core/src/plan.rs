@@ -347,6 +347,7 @@ pub(crate) fn compute_plan_forecast(
     let mut variant_counts = Vec::with_capacity(spec.variants.len());
     let mut cell_forecasts = Vec::with_capacity(spec.variants.len() * spec.scenarios.len());
     let mut estimated_fresh_cost_usd = Some(0.0);
+    let mut first_response_shares = Vec::new();
 
     for (vi, variant) in spec.variants.iter().enumerate() {
         let mut v_matches = 0usize;
@@ -355,6 +356,7 @@ pub(crate) fn compute_plan_forecast(
         for (si, scenario) in spec.scenarios.iter().enumerate() {
             let scan = scan_cell_cache(spec, variant, scenario, cache, keys, causal_prefix_reuse, (vi, si));
 
+            first_response_shares.extend_from_slice(&scan.first_response_shares);
             v_matches += scan.seen;
             v_regrades += scan.regraded;
             v_prefix_reuses += scan.prefix_reused;
@@ -381,7 +383,9 @@ pub(crate) fn compute_plan_forecast(
         variant_counts.push((v_matches, v_regrades, v_prefix_reuses));
     }
 
-    let forecast = build_execution_forecast(cell_forecasts, spec.concurrency.max(1), warm_first_wave, trial_barriers);
+    let warm_share =
+        warm_first_wave.then(|| if first_response_shares.is_empty() { 1.0 } else { crate::stats::mean(&first_response_shares) });
+    let forecast = build_execution_forecast(cell_forecasts, spec.concurrency.max(1), warm_share, trial_barriers);
     (variant_counts, forecast, estimated_fresh_cost_usd)
 }
 
@@ -400,6 +404,7 @@ struct CellCacheScan {
     grading_costs: Vec<f64>,
     grading_lats: Vec<f64>,
     cold_trial_0_cached: bool,
+    first_response_shares: Vec<f64>,
 }
 
 struct CellPrediction {
@@ -432,6 +437,7 @@ fn scan_cell_cache(
     let mut grading_costs = Vec::new();
     let mut grading_lats = Vec::new();
     let mut cold_trial_0_cached = false;
+    let mut first_response_shares = Vec::new();
 
     if let (Some(cache), Some(keys)) = (cache, keys) {
         for t in 0..spec.trials {
@@ -449,6 +455,13 @@ fn scan_cell_cache(
                         fresh_samples_seen += 1;
                         fresh_total_cost += episode.cost_usd;
                         cold_trial_0_cached |= t == 0;
+                        let calls = episode.turns.last().and_then(|turn| turn.llm_calls_after_turn).filter(|calls| *calls > 0);
+                        if let (Some(tel), Some(calls)) = (tel, calls)
+                            && tel.agent_llm_ms > 0
+                            && wall_ms > 0.0
+                        {
+                            first_response_shares.push((tel.agent_llm_ms as f64 / calls as f64 / wall_ms).min(1.0));
+                        }
                         if tel.is_none_or(|tel| tel.is_warming_wave || tel.wave_index == 0) {
                             cold_costs.push(episode.cost_usd);
                             cold_lats.push(wall_ms);
@@ -494,6 +507,7 @@ fn scan_cell_cache(
         grading_costs,
         grading_lats,
         cold_trial_0_cached,
+        first_response_shares,
     }
 }
 

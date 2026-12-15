@@ -120,6 +120,7 @@ pub struct EpisodeInterceptConfig {
     pub replay_on_miss: ReplayOnMissPolicy,
     pub replay_active: bool,
     pub cache_scope_key: Option<String>,
+    pub prefix_ready: Option<crate::warm::PrefixReady>,
     pub guards: Vec<RuntimeGuard>,
     pub initial_guard_state: GuardSessionState,
     pub initial_tool_calls: Vec<RecordedToolCall>,
@@ -149,6 +150,7 @@ pub struct EpisodeIntercept {
     pub replay_on_miss: ReplayOnMissPolicy,
     pub replay_active: AtomicBool,
     pub cache_scope_key: Option<String>,
+    prefix_ready: Option<crate::warm::PrefixReady>,
     pub guards: Vec<RuntimeGuard>,
     pub guard_state: Mutex<GuardSessionState>,
     pub episode_budget_microusd: u64,
@@ -215,6 +217,7 @@ impl EpisodeIntercept {
             replay_on_miss: cfg.replay_on_miss,
             replay_active: AtomicBool::new(cfg.replay_active),
             cache_scope_key: cfg.cache_scope_key,
+            prefix_ready: cfg.prefix_ready,
             guards: cfg.guards,
             guard_state: Mutex::new(cfg.initial_guard_state),
             episode_budget_microusd: cfg.episode_budget_microusd,
@@ -842,12 +845,14 @@ async fn dispatch_llm(
     let res = if let Some(client) = &plane.llm.inference {
         client.target(protocol, &body, episode_hold.amount()).await
     } else {
-        match protocol {
-            WireProtocol::OpenAiChat => plane.llm.chat_completions(&body, seed).await,
-            WireProtocol::OpenAiResponses => plane.llm.openai_responses(&body, seed).await,
-            WireProtocol::AnthropicMessages => plane.llm.anthropic_messages(&body, seed).await,
-        }
+        let ready = ep.prefix_ready.as_ref().filter(|ready| ready.waiting());
+        plane.llm.forward(protocol, &body, seed, ready).await
     };
+    if let Some(ready) = &ep.prefix_ready
+        && res.as_ref().is_ok_and(|resp| !resp.rate_limited)
+    {
+        ready.signal();
+    }
 
     let post_start = Instant::now();
     match res {
@@ -1489,6 +1494,7 @@ mod planted_injection_tests {
             replay_on_miss: ReplayOnMissPolicy::ToolError,
             replay_active: false,
             cache_scope_key: None,
+            prefix_ready: None,
             guards: Vec::new(),
             initial_guard_state: GuardSessionState::default(),
             shared_entity_guards: None,
@@ -1633,6 +1639,7 @@ mod planted_injection_tests {
             replay_on_miss: ReplayOnMissPolicy::FailEpisode,
             replay_active: false,
             cache_scope_key: None,
+            prefix_ready: None,
             guards: vec![guard.clone()],
             initial_guard_state: GuardSessionState::default(),
             shared_entity_guards: Some(Arc::clone(shared_ledger)),
