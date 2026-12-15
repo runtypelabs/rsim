@@ -1,6 +1,7 @@
 //! Concurrent simulation scheduler, paired-scenario wave planner, early-stop/halving pruner,
 //! local SQLite cache, and statistical run aggregator.
 
+mod artifacts;
 mod summary;
 use crate::cache::{CachedGeneration, CachedPrefix, EpisodeCache};
 use crate::comparison::{
@@ -33,7 +34,6 @@ use crate::world::WorldTemplate;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -191,7 +191,6 @@ impl RunReport {
     }
 }
 
-/// Artifact-producing runs always retain the data needed to write their files.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum RunDelivery {
     /// Keep complete records and replay snapshots in the run outcome.
@@ -649,7 +648,39 @@ pub async fn execute_run_observed(
     let model_pricing_map = Arc::new(spec.model_pricing.clone());
 
     let retain = write_artifacts || delivery == RunDelivery::Records;
-    let mut summary = Summary::new(spec, planned_episodes, carried, retain, bounded);
+    let lean = write_artifacts && observer.as_ref().is_none_or(|o| o.delivery != RunDelivery::Records);
+    let mut summary = Summary::new(spec, planned_episodes, carried, retain, lean, bounded);
+    let mut episode_log = write_artifacts.then(|| artifacts::EpisodeLog::new(&run_dir, &run_id));
+    let save_episode = |log: &mut artifacts::EpisodeLog, episode: EpisodeRecord| -> Result<EpisodeRecord> {
+        log.append(&episode)?;
+        if !opts.save_simpacks {
+            return Ok(episode);
+        }
+        let variant = spec.variants.iter().find(|v| v.id == episode.variant_id).context("saved episode has an unknown variant")?;
+        let scenario = spec.scenarios.iter().find(|s| s.id == episode.scenario_id).context("saved episode has an unknown scenario")?;
+        let pack = SimPack {
+            format_version: 2,
+            created_at: chrono::Utc::now().to_rfc3339(),
+            world_spec: spec.world.clone(),
+            variant: variant.clone(),
+            scenario: scenario.clone(),
+            llm_spec: spec.llm.clone(),
+            judge_llm: spec.judge_llm.clone(),
+            judge_model: Some(judge.config().model.clone()),
+            decision_llm: spec.decision_llm.clone(),
+            decision_model: spec.decision_model.clone(),
+            model_pricing: decision_engine.pack_pricing(&scenario.assertions, variant.guards.iter().map(|g| &g.rule)),
+            episode_budget_usd: spec.episode_budget_usd,
+            budget_usd: spec.budget_usd,
+            target_spec: spec.target.clone(),
+            guards: variant.guards.clone(),
+            turn_timeout_secs: spec.turn_timeout_secs,
+            llm_timeout_secs: spec.llm_timeout_secs,
+            episode,
+        };
+        log.save_pack(&pack)?;
+        Ok(pack.episode)
+    };
     let entity_guards: Vec<_> =
         spec.variants.iter().map(|_| spec.shared_entity_guards.then(|| Arc::new(Mutex::new(GuardSessionState::default())))).collect();
     let mut pruned_variants = HashMap::new();
@@ -830,6 +861,20 @@ pub async fn execute_run_observed(
                         ..Default::default()
                     });
                     cache_hits += 1;
+                    let cached = match episode_log.as_mut() {
+                        Some(log) => save_episode(log, cached),
+                        None => Ok(cached),
+                    };
+                    let cached = match cached {
+                        Ok(episode) => episode,
+                        Err(error) => {
+                            if task_error.is_none() {
+                                task_error = Some(error);
+                                futs.abort_all();
+                            }
+                            continue;
+                        }
+                    };
                     summary.complete(cached, observer.as_ref()).await?;
                     continue;
                 }
@@ -1076,6 +1121,20 @@ pub async fn execute_run_observed(
             {
                 cache.put(key, &rec);
             }
+            let rec = match episode_log.as_mut() {
+                Some(log) => save_episode(log, rec),
+                None => Ok(rec),
+            };
+            let rec = match rec {
+                Ok(episode) => episode,
+                Err(error) => {
+                    if task_error.is_none() {
+                        task_error = Some(error);
+                        futs.abort_all();
+                    }
+                    continue;
+                }
+            };
             summary.complete(rec, observer.as_ref()).await?;
         }
         if task_error.is_some() {
@@ -1160,17 +1219,10 @@ pub async fn execute_run_observed(
         plane.shutdown();
     }
     if let Some(error) = task_error {
-        if hosted || summary.records.is_empty() {
-            return Err(error);
-        }
-        // A failed run must not replace an earlier report or its matching episodes.
-        let path = run_dir.join(format!("episodes.{run_id}.partial.jsonl"));
-        let count = summary.records.len();
-        let context = match write_partial_episodes(&path, &summary.records) {
-            Ok(()) => format!("saved {count} completed episode(s) to {}", path.display()),
-            Err(e) => format!("could not save {count} completed episode(s) to {}: {e:#}", path.display()),
-        };
-        return Err(error.context(context));
+        return Err(match episode_log {
+            Some(log) => log.abandon(error),
+            None => error,
+        });
     }
     let rate_limits = llm.rate_limit_telemetry();
     if inference.as_ref().is_some_and(|client| client.unresolved()) {
@@ -1346,54 +1398,7 @@ pub async fn execute_run_observed(
         (variants, sets, warnings, recorded_baseline, next_step)
     };
 
-    // Write canonical NDJSON episodes.jsonl + report.json
-    let mut sample_failure_simpack = None;
-    if write_artifacts {
-        let episodes_path = run_dir.join("episodes.jsonl");
-        let mut f =
-            std::io::BufWriter::new(std::fs::File::create(&episodes_path).with_context(|| format!("create {}", episodes_path.display()))?);
-        let variants_by_id: HashMap<_, _> = spec.variants.iter().map(|v| (&v.id, v)).collect();
-        let scenarios_by_id: HashMap<_, _> = spec.scenarios.iter().map(|s| (&s.id, s)).collect();
-        for r in &records {
-            serde_json::to_writer(&mut f, r)?;
-            writeln!(f)?;
-            if opts.save_simpacks {
-                let variant = variants_by_id[&r.variant_id];
-                let scenario = scenarios_by_id[&r.scenario_id];
-                let pack_path = run_dir.join("packs").join(r.simpack_name());
-                SimPack {
-                    format_version: 2,
-                    created_at: chrono::Utc::now().to_rfc3339(),
-                    world_spec: spec.world.clone(),
-                    variant: variant.clone(),
-                    scenario: scenario.clone(),
-                    llm_spec: spec.llm.clone(),
-                    judge_llm: spec.judge_llm.clone(),
-                    judge_model: Some(judge.config().model.clone()),
-                    decision_llm: spec.decision_llm.clone(),
-                    decision_model: spec.decision_model.clone(),
-                    model_pricing: decision_engine.pack_pricing(&scenario.assertions, variant.guards.iter().map(|g| &g.rule)),
-                    episode_budget_usd: spec.episode_budget_usd,
-                    budget_usd: spec.budget_usd,
-                    target_spec: spec.target.clone(),
-                    guards: variant.guards.clone(),
-                    turn_timeout_secs: spec.turn_timeout_secs,
-                    llm_timeout_secs: spec.llm_timeout_secs,
-                    episode: r.clone(),
-                }
-                .save(&pack_path)?;
-                if sample_failure_simpack.is_none()
-                    && (r.error.is_some()
-                        || r.grade.status == GradeStatus::ScoringFailed
-                        || (r.grade.status == GradeStatus::Graded && !r.grade.passed)
-                        || crate::evidence::failed_critical(&r.grade.assertions))
-                {
-                    sample_failure_simpack = Some(pack_path.display().to_string());
-                }
-            }
-        }
-        f.flush().with_context(|| format!("write {}", episodes_path.display()))?;
-    }
+    let sample_failure_simpack = episode_log.map(artifacts::EpisodeLog::publish).transpose()?.flatten();
 
     let cell_telemetry = summary.cells.finish();
     let forecast_backtest = pre_run_forecast.map(|forecast| backtest_forecast(&forecast, &cell_telemetry, total_cost_usd, wall_ms));
@@ -1468,16 +1473,6 @@ pub async fn execute_run_observed(
     // INVARIANT: hosted streams use termination for the stop, but saved comparisons need the flag in report.json.
     report.budget_exhausted = local_budget_stop;
     Ok(RunOutcome { report, records, rate_limits, bounded: bounded_receipt })
-}
-
-fn write_partial_episodes(path: &Path, records: &[EpisodeRecord]) -> Result<()> {
-    let mut writer = std::io::BufWriter::new(std::fs::File::create_new(path)?);
-    for record in records {
-        serde_json::to_writer(&mut writer, record)?;
-        writeln!(writer)?;
-    }
-    writer.flush()?;
-    Ok(())
 }
 
 pub(crate) fn stable_seed(scenario_id: &str, trial: usize) -> u64 {

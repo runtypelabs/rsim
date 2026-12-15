@@ -657,6 +657,109 @@ async fn freed_slots_start_later_trials_while_an_earlier_episode_is_blocked() {
     assert_eq!(trials, [0, 1, 1, 2, 2, 3, 3], "every other episode finishes while the first one is blocked");
 }
 
+#[test]
+fn cells_that_share_a_pack_name_still_complete() {
+    let mut f = Fixture::new();
+    f.1["variants"][0]["id"] = json!("a_b");
+    f.1["variants"][1]["id"] = json!("a");
+    let mut other = f.1["scenarios"][0].clone();
+    f.1["scenarios"][0]["id"] = json!("c");
+    other["id"] = json!("b_c");
+    f.1["scenarios"].as_array_mut().unwrap().push(other);
+    assert_eq!(f.report()["completed_episodes"], 4);
+    assert_eq!(f.episodes().len(), 4);
+    assert_eq!(fs::read_dir(f.0.join("out/packs")).unwrap().count(), 3);
+}
+
+#[tokio::test]
+async fn a_failed_write_stops_the_episodes_still_running() {
+    use rsim_core::scheduler::{RunDelivery, RunObserver, RunOptions, execute_run_observed};
+    let mut f = Fixture::new();
+    f.1["concurrency"] = json!(2);
+    let spec = serde_json::from_value(f.1.clone()).unwrap();
+    let out = f.0.join("out");
+    let opts = RunOptions {
+        use_cache: false,
+        save_simpacks: true,
+        output_dir: out.clone(),
+        quiet: true,
+        spec_dir: None,
+        cancel: None,
+        unused_scenarios: 0,
+        causal_prefix_reuse: false,
+    };
+    let blocked = out.clone();
+    let observer = RunObserver {
+        delivery: RunDelivery::Records,
+        on_event: Box::new(|_| Box::pin(std::future::ready(()))),
+        on_episode_progress: Some(std::sync::Arc::new(move |progress| {
+            if progress.variant_id == "candidate" {
+                return Box::pin(std::future::pending());
+            }
+            let pack = format!("packs.{}.partial/control_s1_t0.simpack.json", progress.run_id);
+            fs::create_dir_all(blocked.join(pack)).unwrap();
+            Box::pin(std::future::ready(()))
+        })),
+    };
+    let bindings = rsim_core::scheduler::HostedBindings::default();
+    let run = execute_run_observed(&spec, &opts, None, Some(observer), Default::default(), &[], bindings);
+    let result = tokio::time::timeout(std::time::Duration::from_secs(20), run).await.expect("the stuck episode must be stopped");
+    assert!(format!("{:#}", result.expect_err("the write should fail the run")).contains("write simpack"));
+    assert!(!out.join("episodes.jsonl").exists());
+    assert_eq!(fs::read_dir(out.join("packs")).unwrap().count(), 0);
+    assert!(fs::read_dir(&out).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().starts_with("packs.")));
+}
+
+#[tokio::test]
+async fn finished_episodes_reach_disk_before_the_run_ends_and_leave_memory() {
+    use rsim_core::scheduler::{RunDelivery, RunEvent, RunObserver, RunOptions, execute_run_observed};
+    let mut f = Fixture::new();
+    f.1["trials"] = json!(3);
+    let spec: rsim_core::spec::RunSpec = serde_json::from_value(f.1.clone()).unwrap();
+    let out = f.0.join("out");
+    let opts = RunOptions {
+        use_cache: false,
+        save_simpacks: true,
+        output_dir: out.clone(),
+        quiet: true,
+        spec_dir: None,
+        cancel: None,
+        unused_scenarios: 0,
+        causal_prefix_reuse: false,
+    };
+    let seen = out.clone();
+    let observer = RunObserver {
+        delivery: RunDelivery::Report,
+        on_event: Box::new(move |event| {
+            if let RunEvent::EpisodeComplete { record, completed, .. } = event {
+                let partial = fs::read_to_string(seen.join(format!("episodes.{}.partial.jsonl", record.run_id))).unwrap();
+                assert_eq!(partial.lines().count(), completed);
+                assert_eq!(serde_json::from_str::<Value>(partial.lines().last().unwrap()).unwrap(), serde_json::to_value(&record).unwrap());
+                assert!(!seen.join("episodes.jsonl").exists());
+            }
+            Box::pin(std::future::ready(()))
+        }),
+        on_episode_progress: None,
+    };
+    let bindings = rsim_core::scheduler::HostedBindings::default();
+    let outcome = execute_run_observed(&spec, &opts, None, Some(observer), Default::default(), &[], bindings).await.unwrap();
+    let saved = rsim_core::comparison::load_episodes(&out.join("episodes.jsonl"), Some(&outcome.report.run_id)).unwrap();
+    assert_eq!((saved.len(), outcome.records.len()), (6, 6));
+    for (full, lean) in saved.iter().zip(&outcome.records) {
+        assert_eq!(full.episode_id, lean.episode_id);
+        assert!(!full.final_messages.is_empty() && !full.turns[0].messages_after_turn.is_empty());
+        assert!(lean.final_messages.is_empty() && lean.turns[0].messages_after_turn.is_empty());
+        let pack = rsim_core::pack::SimPack::load(&out.join("packs").join(full.simpack_name())).unwrap();
+        assert_eq!(serde_json::to_value(&pack.episode).unwrap(), serde_json::to_value(full).unwrap());
+    }
+    assert_eq!(
+        rsim_report::render_html_report(&outcome.report, &saved),
+        rsim_report::render_html_report(&outcome.report, &outcome.records)
+    );
+    let leftovers = fs::read_dir(&out).unwrap().filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().contains(".partial"));
+    assert_eq!(leftovers.count(), 0);
+}
+
 #[tokio::test]
 async fn task_panic_preserves_completed_episodes_without_replacing_prior_artifacts() {
     use rsim_core::scheduler::{RunDelivery, RunObserver, RunOptions, execute_run_observed};
@@ -669,7 +772,7 @@ async fn task_panic_preserves_completed_episodes_without_replacing_prior_artifac
     fs::write(out.join("report.json"), "prior report").unwrap();
     let opts = RunOptions {
         use_cache: false,
-        save_simpacks: false,
+        save_simpacks: true,
         output_dir: out.clone(),
         quiet: true,
         spec_dir: None,
@@ -704,4 +807,6 @@ async fn task_panic_preserves_completed_episodes_without_replacing_prior_artifac
     assert_eq!(record.variant_id, "candidate");
     assert_eq!(partial, out.join(format!("episodes.{}.partial.jsonl", record.run_id)));
     assert!(error.to_string().contains(&partial.canonicalize().unwrap().display().to_string()));
+    assert_eq!(fs::read_dir(out.join("packs")).unwrap().count(), 0);
+    assert!(!out.join(format!("packs.{}.partial", record.run_id)).exists());
 }
