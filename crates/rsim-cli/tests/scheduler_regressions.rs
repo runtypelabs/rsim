@@ -615,6 +615,48 @@ async fn streams_first_episode_while_later_work_is_blocked() {
     assert!(matches!(first, Ok(Some(RunEvent::EpisodeComplete { completed: 1, planned: 3, .. }))));
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn freed_slots_start_later_trials_while_an_earlier_episode_is_blocked() {
+    use rsim_core::scheduler::{RunEvent, RunOptions, execute_run_streaming};
+    use std::time::Duration;
+    let mut f = Fixture::new();
+    f.1["trials"] = json!(4);
+    f.1["concurrency"] = json!(2);
+    let marker = f.0.join("entered");
+    let release = f.0.join("release");
+    f.1["target"] = json!({"kind":"cli_command","command":["sh","-c",
+        r#"if mkdir "$1" 2>/dev/null; then while [ ! -f "$2" ]; do sleep 0.02; done; fi; echo ok"#,
+        "sh",marker,release]});
+    let spec = serde_json::from_value(f.1.clone()).unwrap();
+    let opts = RunOptions {
+        use_cache: false,
+        save_simpacks: false,
+        output_dir: f.0.join("out"),
+        quiet: true,
+        spec_dir: None,
+        cancel: None,
+        unused_scenarios: 0,
+        causal_prefix_reuse: false,
+    };
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let task = tokio::spawn(async move {
+        execute_run_streaming(&spec, &opts, Some("run_overlap".into()), Some(tx), std::collections::HashMap::default(), &[]).await
+    });
+    let mut trials = Vec::new();
+    while trials.len() < 7
+        && let Ok(Some(event)) = tokio::time::timeout(Duration::from_secs(5), rx.recv()).await
+    {
+        if let RunEvent::EpisodeComplete { record, .. } = event {
+            trials.push(record.trial);
+        }
+    }
+    fs::write(release, "").unwrap();
+    task.await.unwrap().unwrap();
+    trials.sort_unstable();
+    assert_eq!(trials, [0, 1, 1, 2, 2, 3, 3], "every other episode finishes while the first one is blocked");
+}
+
 #[tokio::test]
 async fn task_panic_preserves_completed_episodes_without_replacing_prior_artifacts() {
     use rsim_core::scheduler::{RunDelivery, RunObserver, RunOptions, execute_run_observed};

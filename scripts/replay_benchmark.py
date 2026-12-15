@@ -636,7 +636,7 @@ def execute_grid(manifest, specs, plan, folder, env, live, cleanup):
             cleanup.callback(remove_raw, out)
         (out / "spec.json").write_text(json.dumps(spec, indent=2))
         done = invoke(["run", str(out / "spec.json"), "--trials", str(plan["trials"]), "--strategy", "full", "--no-cache",
-                       "--no-html", "--pricing-source", "none", "--quiet", "--out-dir", str(out)], env, append)
+                       "--concurrency", "1", "--no-html", "--pricing-source", "none", "--quiet", "--out-dir", str(out)], env, append)
         (out / "run.stderr").write_bytes(done.stderr)
         variants = {variant["id"]: variant for variant in spec["variants"]}
         base = variants[task["baseline"]]

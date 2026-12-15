@@ -326,6 +326,14 @@ pub(crate) fn experiment_warnings(spec: &RunSpec) -> Vec<String> {
     warnings
 }
 
+pub(crate) fn pilot_trials(spec: &RunSpec, carried: bool) -> Option<usize> {
+    spec.decision.and_then(|d| d.pilot_trials).filter(|p| *p < spec.trials && !carried)
+}
+
+pub(crate) fn needs_complete_trials(spec: &RunSpec, carried: bool) -> bool {
+    spec.strategy != SearchStrategy::Full || pilot_trials(spec, carried).is_some() || spec.shared_entity_guards
+}
+
 /// Computes per-cell cache/regrade/prefix-reuse counts and an honest [`ExecutionForecast`]
 /// from the local cache without executing any target, judge, or provider calls.
 pub(crate) fn compute_plan_forecast(
@@ -334,6 +342,7 @@ pub(crate) fn compute_plan_forecast(
     keys: Option<&CacheKeys>,
     causal_prefix_reuse: bool,
     warm_first_wave: bool,
+    trial_barriers: bool,
 ) -> (Vec<(usize, usize, usize)>, ExecutionForecast, Option<f64>) {
     let mut variant_counts = Vec::with_capacity(spec.variants.len());
     let mut cell_forecasts = Vec::with_capacity(spec.variants.len() * spec.scenarios.len());
@@ -372,7 +381,7 @@ pub(crate) fn compute_plan_forecast(
         variant_counts.push((v_matches, v_regrades, v_prefix_reuses));
     }
 
-    let forecast = build_execution_forecast(cell_forecasts, spec.concurrency.max(1), warm_first_wave);
+    let forecast = build_execution_forecast(cell_forecasts, spec.concurrency.max(1), warm_first_wave, trial_barriers);
     (variant_counts, forecast, estimated_fresh_cost_usd)
 }
 
@@ -595,8 +604,9 @@ pub fn execution_plan(spec: &mut RunSpec, opts: &RunOptions) -> Result<Execution
         }
     }
     let warm_first_wave = spec.wave_cache_warming && !matches!(spec.llm, LlmSpec::Mock { .. }) && per_variant > 1;
+    let trial_barriers = needs_complete_trials(spec, false);
     let (variant_counts, forecast, estimated_fresh_cost_usd) =
-        compute_plan_forecast(spec, cache.as_ref(), keys.as_ref(), opts.causal_prefix_reuse, warm_first_wave);
+        compute_plan_forecast(spec, cache.as_ref(), keys.as_ref(), opts.causal_prefix_reuse, warm_first_wave, trial_barriers);
     for (variant, (matches, regrades, prefix_reuses)) in spec.variants.iter().zip(variant_counts) {
         let changes = changes(base, variant);
         if variant.id != base.id && changes.is_empty() {
@@ -625,7 +635,7 @@ pub fn execution_plan(spec: &mut RunSpec, opts: &RunOptions) -> Result<Execution
             "External targets must expose the changed inputs. Use a new agent_version or --no-cache when external code changes.".into(),
         );
     }
-    let pilot_trials = spec.decision.and_then(|d| d.pilot_trials).filter(|p| *p < spec.trials);
+    let pilot_trials = pilot_trials(spec, false);
     Ok(ExecutionPlan {
         format_version: 1,
         baseline: base.id.clone(),

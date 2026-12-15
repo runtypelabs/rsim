@@ -663,19 +663,14 @@ pub async fn execute_run_observed(
 
     // 7. Split into waves:
     //    - Wave 0 warming (1 episode per variant) when live LLM + wave_cache_warming + multiple episodes
-    //    - Remaining waves grouped by trial so early-stop / halving can prune between waves
     let do_warm =
         episode_order.is_none() && selection.is_none() && spec.wave_cache_warming && llm.is_live() && plan.len() > spec.variants.len();
-    let pre_run_forecast = cache_keys
-        .as_ref()
-        .filter(|_| !bounded)
-        .map(|keys| crate::plan::compute_plan_forecast(spec, cache.as_deref(), Some(keys), opts.causal_prefix_reuse, do_warm).1);
+    let trial_barriers = episode_order.is_none() && crate::plan::needs_complete_trials(spec, !carried.is_empty());
+    let pre_run_forecast = cache_keys.as_ref().filter(|_| !bounded).map(|keys| {
+        crate::plan::compute_plan_forecast(spec, cache.as_deref(), Some(keys), opts.causal_prefix_reuse, do_warm, trial_barriers).1
+    });
     let world_handler_digests = Arc::new(spec.world.tool_handler_digests());
     let guards_decision_digest = cache_keys.as_ref().map_or_default(|keys| keys.guards_decision_digest().to_string());
-    // A pilot plans the remaining trials from its variance: the run stops at the trial count the decision
-    // needs, or at the pilot when no trial count can settle it.
-    let pilot = spec.decision.and_then(|d| d.pilot_trials).filter(|p| *p < spec.trials && carried.is_empty());
-    let trial_barriers = spec.strategy != SearchStrategy::Full || pilot.is_some() || spec.shared_entity_guards;
     // Each wave carries the trial it completes; the warming wave completes none.
     let mut waves: Vec<(Option<usize>, Vec<PlannedEpisode>)> = Vec::new();
     if episode_order.is_some() {
@@ -704,6 +699,9 @@ pub async fn execute_run_observed(
 
     let max_looks = waves.iter().filter(|(trial, _)| trial.is_some()).count().saturating_sub(1);
 
+    // A pilot plans the remaining trials from its variance: the run stops at the trial count the decision
+    // needs, or at the pilot when no trial count can settle it.
+    let pilot = crate::plan::pilot_trials(spec, !carried.is_empty());
     let mut trial_limit: Option<usize> = None;
     let mut pilot_note: Option<String> = None;
 
