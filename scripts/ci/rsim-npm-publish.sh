@@ -25,6 +25,18 @@ publish() {
   esac
 }
 
+wait_until_served() {
+  local tarball=$1 name status attempt
+  name=$(tar -xOf "$tarball" package/package.json | jq -er '.name') || return 1
+  for ((attempt = 1; attempt <= ${SERVE_ATTEMPTS:-60}; attempt++)); do
+    status=$(curl -sS -o /dev/null -w '%{http_code}' "$registry/${name/\//%2f}/$version") || status=
+    [[ "$status" = 200 ]] && return 0
+    sleep "${SERVE_DELAY:-10}"
+  done
+  echo "::error::npm accepted $name@$version but does not serve it yet; re-run this job to publish the launcher"
+  return 1
+}
+
 platforms=("$packed"/platform/*.tgz)
 launchers=("$packed"/launcher/*.tgz)
 [[ ${#platforms[@]} -eq 5 && ${#launchers[@]} -eq 1 ]] || { echo "::error::Expected five platform tarballs and one launcher"; exit 1; }
@@ -40,4 +52,8 @@ for i in "${!pids[@]}"; do
   cat "$tmp/$(basename "${platforms[$i]}").log"
 done
 [[ "$failed" -eq 0 ]] || { echo "::error::A platform package failed, so the launcher was not published"; exit 1; }
+# npm can take minutes to serve a new version, and a launcher without its platform package does not run.
+for tarball in "${platforms[@]}"; do
+  wait_until_served "$tarball"
+done
 publish "${launchers[0]}"

@@ -15,12 +15,17 @@ PLATFORMS = ["rsim-a", "rsim-b", "rsim-c", "rsim-d", "rsim-e"]
 CURL = """#!/usr/bin/env bash
 while [ $# -gt 0 ]; do [ "$1" = -o ] && out=$2; url=$1; shift; done
 name=${url%/*}; name=${name##*%2f}
+if [ "$name" = "${SLOW:-}" ] && [ -f "$REGISTRY/attempts" ]; then
+  echo check >> "$REGISTRY/checks"
+  [ "$(wc -l < "$REGISTRY/checks")" -lt "${SERVED_AFTER:-99}" ] || echo '{}' > "$REGISTRY/$name.json"
+fi
 if [ -f "$REGISTRY/$name.json" ]; then cp "$REGISTRY/$name.json" "$out"; printf 200; else printf 404; fi
 """
 NPM = """#!/usr/bin/env bash
 name=$(basename "$2" .tgz)
 echo "$name" >> "$REGISTRY/attempts"
-[ "$name" != "${FAIL:-}" ]
+[ "$name" != "${FAIL:-}" ] || exit 1
+[ "$name" = "${SLOW:-}" ] || echo '{}' > "$REGISTRY/$name.json"
 """
 
 
@@ -53,7 +58,7 @@ class PublishTest(unittest.TestCase):
 
     def publish(self, **extra):
         env = {**os.environ, "PATH": f"{self.root / 'bin'}:{os.environ['PATH']}",
-               "REGISTRY": str(self.root / "registry"), "VERSION": VERSION, **extra}
+               "REGISTRY": str(self.root / "registry"), "VERSION": VERSION, "SERVE_ATTEMPTS": "5", "SERVE_DELAY": "0", **extra}
         result = subprocess.run(["bash", SCRIPT, "packed"], cwd=self.root, env=env, text=True, capture_output=True)
         log = self.root / "registry" / "attempts"
         return result, log.read_text().split() if log.exists() else []
@@ -68,6 +73,18 @@ class PublishTest(unittest.TestCase):
         result, attempts = self.publish(FAIL="rsim-c")
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(sorted(attempts), PLATFORMS)
+
+    def test_the_launcher_waits_until_npm_serves_every_platform(self):
+        result, attempts = self.publish(SLOW="rsim-c", SERVED_AFTER="3")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(attempts[5:], ["rsim"])
+        self.assertGreaterEqual(len((self.root / "registry/checks").read_text().split()), 3)
+
+    def test_a_platform_npm_never_serves_blocks_the_launcher(self):
+        result, attempts = self.publish(SLOW="rsim-c")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(sorted(attempts), PLATFORMS)
+        self.assertIn("does not serve it yet", result.stdout)
 
     def test_a_rerun_skips_identical_packages(self):
         self.register("rsim-a", (self.root / "packed/platform/rsim-a.tgz").read_bytes())
