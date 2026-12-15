@@ -16,7 +16,7 @@ CURL = """#!/usr/bin/env bash
 echo "$*" >> "$REGISTRY/requests"
 while [ $# -gt 0 ]; do [ "$1" = -o ] && out=$2; url=$1; shift; done
 name=${url%/*}; name=${name##*%2f}
-if [[ " ${SLOW:-} " = *" $name "* ]] && [ -f "$REGISTRY/attempts" ]; then
+if [[ " ${SLOW:-} " = *" $name "* ]] && [ "$out" = /dev/null ]; then
   echo check >> "$REGISTRY/$name.checks"
   [ "$(wc -l < "$REGISTRY/$name.checks")" -lt "${SERVED_AFTER:-9999}" ] || echo '{}' > "$REGISTRY/$name.json"
 fi
