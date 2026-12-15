@@ -28,10 +28,11 @@ use crate::stats::{
 };
 use crate::target::TargetRuntime;
 use crate::trace_replay::{RecordedBaselineSummary, derive_cache_scope_key, summarize_outcomes};
+use crate::warm::WarmGate;
 use crate::world::WorldTemplate;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -275,6 +276,7 @@ struct CacheSlots {
     episode: Option<(Arc<EpisodeCache>, String)>,
     generation: Option<(Arc<EpisodeCache>, String)>,
     prefix: Option<(Arc<EpisodeCache>, String, VariantSpec)>,
+    warms_prefix: bool,
 }
 
 pub fn prepare_spec(spec: &mut RunSpec, spec_dir: Option<&Path>) -> Result<usize> {
@@ -661,8 +663,6 @@ pub async fn execute_run_observed(
     let mut pruned_episodes = 0usize;
     let mut budget_skipped_episodes = 0usize;
 
-    // 7. Split into waves:
-    //    - Wave 0 warming (1 episode per variant) when live LLM + wave_cache_warming + multiple episodes
     let do_warm =
         episode_order.is_none() && selection.is_none() && spec.wave_cache_warming && llm.is_live() && plan.len() > spec.variants.len();
     let trial_barriers = episode_order.is_none() && crate::plan::needs_complete_trials(spec, !carried.is_empty());
@@ -671,24 +671,14 @@ pub async fn execute_run_observed(
     });
     let world_handler_digests = Arc::new(spec.world.tool_handler_digests());
     let guards_decision_digest = cache_keys.as_ref().map_or_default(|keys| keys.guards_decision_digest().to_string());
-    // Each wave carries the trial it completes; the warming wave completes none.
     let mut waves: Vec<(Option<usize>, Vec<PlannedEpisode>)> = Vec::new();
     if episode_order.is_some() {
         // Keep the requested order across trial boundaries. Pilot and pruning strategies need complete trial waves.
         waves.push((None, plan));
     } else {
         let mut by_trial: BTreeMap<usize, Vec<PlannedEpisode>> = BTreeMap::new();
-        let mut warm = Vec::new();
-        let mut seen_warm_v: HashSet<usize> = HashSet::new();
         for item in plan {
-            if do_warm && item.trial == 0 && seen_warm_v.insert(item.variant_idx) {
-                warm.push(item);
-            } else {
-                by_trial.entry(item.trial).or_default().push(item);
-            }
-        }
-        if do_warm {
-            waves.push((None, warm));
+            by_trial.entry(item.trial).or_default().push(item);
         }
         if trial_barriers {
             waves.extend(by_trial.into_iter().map(|(trial, items)| (Some(trial), items)));
@@ -717,8 +707,8 @@ pub async fn execute_run_observed(
 
     let search_budget_left = || !llm.run_budget.exhausted() && llm.run_budget.committed(&run_spend_microusd) < run_budget_microusd;
     let mut task_error = None;
-    for (wave_idx, (wave_trial, wave)) in waves.into_iter().enumerate() {
-        let is_warming_wave = do_warm && wave_idx == 0;
+    let mut warm_gate = WarmGate::new(spec.variants.len(), do_warm);
+    for (wave_idx, (wave_trial, wave)) in (usize::from(do_warm)..).zip(waves) {
         if cancel.is_cancelled() || uncertain() {
             break;
         }
@@ -795,13 +785,14 @@ pub async fn execute_run_observed(
                 (slots, res.map(|rec| Some((rec, None))))
             });
         };
-        let mut pending = wave.into_iter();
+        let mut pending = VecDeque::from(wave);
         loop {
+            warm_gate.drain();
             while task_error.is_none()
                 && futs.len() < affordable_concurrency()
                 && !cancel.is_cancelled()
                 && !uncertain()
-                && let Some(item) = pending.next()
+                && let Some(item) = warm_gate.next(&mut pending, |item| item.variant_idx)
             {
                 let variant = &spec.variants[item.variant_idx];
                 if let Some(PruneReason::Statistical(reason) | PruneReason::Halving(reason)) = pruned_variants.get(&variant.id) {
@@ -835,7 +826,6 @@ pub async fn execute_run_observed(
                     cached.judge_calls = 0;
                     cached.telemetry = Some(crate::forecast::EpisodeTelemetry {
                         wave_index: wave_idx,
-                        is_warming_wave,
                         cache_status: EpisodeCacheStatus::EpisodeCacheHit,
                         ..Default::default()
                     });
@@ -972,7 +962,9 @@ pub async fn execute_run_observed(
                 let world_tpl = Arc::clone(&world_template);
                 let plane_c = Arc::clone(plane);
                 let target_c = Arc::clone(target);
+                let ready = warm_gate.lead(item.variant_idx);
                 let slots = CacheSlots {
+                    warms_prefix: ready.is_some(),
                     episode: cell_cache.cloned().map(|c| (c, item.cache_key.clone())),
                     generation: gen_cache.cloned().map(|c| (c, item.gen_key.clone())),
                     prefix: prefix_cache_opt.cloned().map(|c| (c, item.prefix_key.clone(), variant.clone())),
@@ -997,6 +989,7 @@ pub async fn execute_run_observed(
                         seed: item.seed,
                         clock_now: None,
                         cache_scope_key: cache_scope,
+                        prefix_ready: ready.clone(),
                         guards: &variant_c.guards,
                         shared_entity_guards,
                         world_template: &world_tpl,
@@ -1017,11 +1010,19 @@ pub async fn execute_run_observed(
                     let res = run_episode_with_meta(request, progress.as_ref(), snapshots)
                         .await
                         .map(|opt| opt.map(|(rec, meta)| (rec, Some(meta))));
+                    if let Some(ready) = ready {
+                        ready.signal();
+                    }
                     (slots, res)
                 });
             }
 
-            let Some(joined) = futs.join_next().await else {
+            let joined = tokio::select! {
+                biased;
+                joined = futs.join_next() => joined,
+                () = warm_gate.released() => continue,
+            };
+            let Some(joined) = joined else {
                 break;
             };
             let result: (CacheSlots, _) = match joined.map_err(anyhow::Error::from) {
@@ -1044,8 +1045,8 @@ pub async fn execute_run_observed(
             }
             phases.observe(&rec, meta_opt.as_ref());
             if let Some(ref mut tel) = rec.telemetry {
-                tel.wave_index = wave_idx;
-                tel.is_warming_wave = is_warming_wave;
+                tel.wave_index = if slots.warms_prefix { 0 } else { wave_idx };
+                tel.is_warming_wave = slots.warms_prefix;
             }
             if rec.error.is_none()
                 && rec.grade.status != GradeStatus::NotComparable

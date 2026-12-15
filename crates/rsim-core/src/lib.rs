@@ -57,6 +57,7 @@ pub mod step_replay;
 mod sync;
 pub mod target;
 pub mod trace_replay;
+pub mod warm;
 pub mod wire;
 pub mod world;
 

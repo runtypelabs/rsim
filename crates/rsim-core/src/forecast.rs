@@ -306,7 +306,7 @@ fn lpt_wave_ms(durations: &[f64], concurrency: usize) -> f64 {
 pub fn build_execution_forecast(
     cells: Vec<CellForecast>,
     concurrency: usize,
-    warm_first_wave: bool,
+    warm_share: Option<f64>,
     trial_barriers: bool,
 ) -> ExecutionForecast {
     let conc = concurrency.max(1);
@@ -348,14 +348,22 @@ pub fn build_execution_forecast(
         }
 
         let mut remaining_exec = exec_count;
-        if warm_first_wave && remaining_exec > 0 && warmed_variants.insert(cell.variant_id.as_str()) {
+        let mut wave_cursor = 0usize;
+        if let Some(share) = warm_share
+            && remaining_exec > 0
+            && warmed_variants.insert(cell.variant_id.as_str())
+        {
             if let Some(lat) = exec_lat {
-                warm_wave_durs.push(lat);
+                warm_wave_durs.push(lat * share);
+                if trial_waves.is_empty() {
+                    trial_waves.push(Vec::new());
+                }
+                trial_waves[0].push(lat * (1.0 - share));
+                wave_cursor = usize::from(trial_barriers);
             }
             remaining_exec -= 1;
         }
 
-        let mut wave_cursor = 0usize;
         for (lat, episodes) in [(exec_lat, remaining_exec), (regrade_lat, regrade_count)] {
             let Some(lat) = lat else { continue };
             for _ in 0..episodes {
@@ -504,7 +512,7 @@ mod tests {
                 },
             ],
             2,
-            true,
+            Some(1.0),
             true,
         );
         assert_eq!(forecast.predicted_total_cost_usd, None);
@@ -528,7 +536,7 @@ mod tests {
                 ..Default::default()
             }],
             2,
-            false,
+            None,
             true,
         );
         assert_eq!(forecast.predicted_total_cost_usd, Some(0.06));
@@ -574,13 +582,17 @@ mod tests {
                 ..Default::default()
             }],
             100,
-            false,
+            None,
             true,
         );
         assert_eq!(fc.predicted_wall_ms, Some(1_000));
         for (concurrency, wall_ms) in [(100, 100), (4, 300)] {
-            let overlapping = build_execution_forecast(fc.cells.clone(), concurrency, false, false);
+            let overlapping = build_execution_forecast(fc.cells.clone(), concurrency, None, false);
             assert_eq!(overlapping.predicted_wall_ms, Some(wall_ms));
+        }
+        for (warm_share, trial_barriers, wall_ms) in [(1.0, false, 200), (0.25, false, 125), (1.0, true, 1_000), (0.25, true, 1_000)] {
+            let warmed = build_execution_forecast(fc.cells.clone(), 100, Some(warm_share), trial_barriers);
+            assert_eq!(warmed.predicted_wall_ms, Some(wall_ms), "share {warm_share}, barriers {trial_barriers}");
         }
 
         // Regrade-only cell with unknown judge latency keeps wall_ms unknown (None), never 0ms.
@@ -596,7 +608,7 @@ mod tests {
                 ..Default::default()
             }],
             4,
-            false,
+            None,
             true,
         );
         assert_eq!(fc_regrade.predicted_wall_ms, None);

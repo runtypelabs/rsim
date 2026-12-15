@@ -3,6 +3,7 @@
 use crate::json::JsonExt;
 use crate::mutate::WireProtocol;
 use serde_json::{Map, Value as JsonValue, json};
+use std::collections::BTreeMap;
 
 /// Renders a complete, non-streamed reply as the event stream the provider would have sent for it.
 #[must_use]
@@ -241,10 +242,242 @@ pub fn usage_from_sse(protocol: WireProtocol, text: &str) -> Option<JsonValue> {
     reader.finish()
 }
 
+#[derive(Default)]
+struct FrameBuffer(Vec<u8>);
+
+impl FrameBuffer {
+    fn push(&mut self, chunk: &[u8]) -> Vec<String> {
+        // A raw carriage return only ever separates lines; JSON escapes it inside strings.
+        self.0.extend(chunk.iter().copied().filter(|b| *b != b'\r'));
+        let mut frames = Vec::new();
+        while let Some(end) = self.0.windows(2).position(|w| w == b"\n\n") {
+            let frame: Vec<u8> = self.0.drain(..end + 2).collect();
+            frames.push(String::from_utf8_lossy(&frame).into_owned());
+        }
+        frames
+    }
+
+    fn rest(&mut self) -> String {
+        String::from_utf8_lossy(&std::mem::take(&mut self.0)).into_owned()
+    }
+}
+
+pub(crate) fn streamed_request(protocol: WireProtocol, body: &JsonValue) -> JsonValue {
+    let mut streamed = body.clone();
+    streamed["stream"] = json!(true);
+    if protocol == WireProtocol::OpenAiChat {
+        streamed["stream_options"] = json!({"include_usage": true});
+    }
+    streamed
+}
+
+fn merge_delta(target: &mut Map<String, JsonValue>, delta: &JsonValue) {
+    for (key, value) in delta.as_object().into_iter().flatten().filter(|(_, value)| !value.is_null()) {
+        match (target.get_mut(key), value) {
+            (Some(JsonValue::String(text)), JsonValue::String(part)) if !matches!(key.as_str(), "role" | "id" | "type") => {
+                text.push_str(part);
+            }
+            (Some(JsonValue::Array(list)), JsonValue::Array(more)) => list.extend(more.iter().cloned()),
+            (Some(JsonValue::Object(known)), JsonValue::Object(_)) => merge_delta(known, value),
+            _ => drop(target.insert(key.clone(), value.clone())),
+        }
+    }
+}
+
+pub(crate) struct StreamedReply {
+    protocol: WireProtocol,
+    frames: FrameBuffer,
+    message: JsonValue,
+    choices: BTreeMap<usize, Map<String, JsonValue>>,
+    tool_calls: BTreeMap<(usize, usize), Map<String, JsonValue>>,
+    tool_inputs: BTreeMap<usize, String>,
+    started: bool,
+    ended: bool,
+}
+
+impl StreamedReply {
+    pub(crate) fn new(protocol: WireProtocol) -> Self {
+        Self {
+            protocol,
+            frames: FrameBuffer::default(),
+            message: if protocol == WireProtocol::OpenAiChat { json!({}) } else { JsonValue::Null },
+            choices: BTreeMap::new(),
+            tool_calls: BTreeMap::new(),
+            tool_inputs: BTreeMap::new(),
+            started: false,
+            ended: false,
+        }
+    }
+
+    pub(crate) fn started(&self) -> bool {
+        self.started
+    }
+
+    pub(crate) fn push(&mut self, chunk: &[u8]) -> Result<(), String> {
+        self.frames.push(chunk).iter().try_for_each(|frame| self.read_frame(frame))
+    }
+
+    pub(crate) fn finish(mut self) -> Result<JsonValue, String> {
+        let rest = self.frames.rest();
+        self.read_frame(&rest)?;
+        if !self.ended {
+            return Err("stream ended before its final event".to_string());
+        }
+        for (index, raw) in std::mem::take(&mut self.tool_inputs) {
+            match serde_json::from_str::<JsonValue>(&raw) {
+                Ok(input) => self.message["content"][index]["input"] = input,
+                Err(_) if raw.is_empty() || self.message["stop_reason"] == "max_tokens" => {}
+                Err(err) => return Err(format!("invalid streamed tool input: {err}")),
+            }
+        }
+        for ((index, _), call) in std::mem::take(&mut self.tool_calls) {
+            if let Some(message) = self.choices.get_mut(&index).and_then(|choice| choice.get_mut("message")) {
+                match message.get_mut("tool_calls").and_then(JsonValue::as_array_mut) {
+                    Some(calls) => calls.push(JsonValue::Object(call)),
+                    None => message["tool_calls"] = json!([call]),
+                }
+            }
+        }
+        if self.protocol == WireProtocol::OpenAiChat {
+            self.message["choices"] = self.choices.into_values().map(JsonValue::Object).collect();
+        }
+        Ok(self.message)
+    }
+
+    fn read_frame(&mut self, frame: &str) -> Result<(), String> {
+        for (_, data) in parse_sse(frame) {
+            if data.trim() == "[DONE]" {
+                self.ended = true;
+                continue;
+            }
+            let event = serde_json::from_str::<JsonValue>(&data).map_err(|err| format!("invalid stream event: {err}"))?;
+            if let Some(error) = event.get("error").filter(|error| !error.is_null()) {
+                return Err(error.to_string());
+            }
+            match self.protocol {
+                WireProtocol::AnthropicMessages => self.apply_anthropic(&event)?,
+                WireProtocol::OpenAiChat => self.apply_chat(&event)?,
+                WireProtocol::OpenAiResponses => self.apply_response(&event),
+            }
+        }
+        Ok(())
+    }
+
+    fn block(&mut self, event: &JsonValue) -> Result<(usize, &mut Map<String, JsonValue>), String> {
+        let index = event["index"].as_u64().and_then(|index| usize::try_from(index).ok());
+        index
+            .and_then(|index| Some((index, self.message.get_mut("content")?.get_mut(index)?.as_object_mut()?)))
+            .ok_or_else(|| format!("stream event names an unknown content block: {event}"))
+    }
+
+    fn apply_response(&mut self, event: &JsonValue) {
+        let kind = event["type"].as_str().unwrap_or_default();
+        self.started |= kind == "response.output_item.added" || kind.ends_with(".delta");
+        if matches!(kind, "response.completed" | "response.incomplete" | "response.failed") {
+            self.message = event["response"].clone();
+            self.ended = true;
+        }
+    }
+
+    fn apply_chat(&mut self, event: &JsonValue) -> Result<(), String> {
+        let reply = self.message.as_object_mut().ok_or("chat stream lost its reply")?;
+        for (key, value) in event.as_object().into_iter().flatten().filter(|(key, value)| *key != "choices" && !value.is_null()) {
+            reply.insert(key.clone(), if key == "object" { json!("chat.completion") } else { value.clone() });
+        }
+        for part in event.list("choices") {
+            self.started = true;
+            let index = part.stream_index();
+            let choice = self.choices.entry(index).or_insert_with(|| {
+                let message = json!({"role": "assistant", "content": null});
+                Map::from_iter([
+                    ("index".to_string(), json!(index)),
+                    ("message".to_string(), message),
+                    ("finish_reason".to_string(), JsonValue::Null),
+                ])
+            });
+            for (key, value) in part.as_object().into_iter().flatten() {
+                match key.as_str() {
+                    "index" => {}
+                    "delta" => {
+                        let mut delta = value.clone();
+                        let calls = delta.as_object_mut().and_then(|delta| delta.remove("tool_calls"));
+                        if let Some(message) = choice.get_mut("message").and_then(JsonValue::as_object_mut) {
+                            merge_delta(message, &delta);
+                        }
+                        for call in calls.as_ref().and_then(JsonValue::as_array).into_iter().flatten() {
+                            let mut part = call.clone();
+                            part.as_object_mut().map(|part| part.remove("index"));
+                            merge_delta(self.tool_calls.entry((index, call.stream_index())).or_default(), &part);
+                        }
+                    }
+                    _ => merge_delta(choice, &json!({key: value})),
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn apply_anthropic(&mut self, event: &JsonValue) -> Result<(), String> {
+        match event["type"].as_str() {
+            Some("message_start") => self.message = event["message"].clone(),
+            Some("content_block_start") => {
+                let blocks = self.message.get_mut("content").and_then(JsonValue::as_array_mut);
+                let blocks = blocks.ok_or("stream content started before its message")?;
+                if event["index"].as_u64() != Some(blocks.len() as u64) {
+                    return Err(format!("stream content block out of order: {event}"));
+                }
+                blocks.push(event["content_block"].clone());
+                self.started = true;
+            }
+            Some("content_block_delta") => {
+                let (index, block) = self.block(event)?;
+                let mut tool_input = None;
+                for (key, value) in event["delta"].as_object().into_iter().flatten().filter(|(key, _)| *key != "type") {
+                    match (key.as_str(), value) {
+                        ("partial_json", JsonValue::String(part)) => tool_input = Some(part),
+                        ("citation", citation) => {
+                            let citations = block.entry("citations").or_insert_with(|| json!([]));
+                            match citations.as_array_mut() {
+                                Some(list) => list.push(citation.clone()),
+                                None => *citations = json!([citation]),
+                            }
+                        }
+                        (_, JsonValue::String(part)) => match block.get_mut(key) {
+                            Some(JsonValue::String(text)) => text.push_str(part),
+                            _ => drop(block.insert(key.clone(), value.clone())),
+                        },
+                        _ => drop(block.insert(key.clone(), value.clone())),
+                    }
+                }
+                if let Some(part) = tool_input {
+                    self.tool_inputs.entry(index).or_default().push_str(part);
+                }
+            }
+            Some("message_delta") => {
+                let message = self.message.as_object_mut().ok_or("stream changed a message before starting it")?;
+                for (key, value) in event["delta"].as_object().into_iter().flatten() {
+                    message.insert(key.clone(), value.clone());
+                }
+                for (key, value) in event.as_object().into_iter().flatten().filter(|(key, _)| !matches!(key.as_str(), "type" | "delta")) {
+                    match (message.get_mut(key), value) {
+                        (Some(JsonValue::Object(known)), JsonValue::Object(update)) => {
+                            known.extend(update.iter().filter(|(_, v)| !v.is_null()).map(|(k, v)| (k.clone(), v.clone())));
+                        }
+                        _ => drop(message.insert(key.clone(), value.clone())),
+                    }
+                }
+            }
+            Some("message_stop") => self.ended = true,
+            _ => {}
+        }
+        Ok(())
+    }
+}
+
 /// Follows a relayed stream chunk by chunk, keeping only an unfinished frame and the latest usage.
 pub struct SseUsage {
     protocol: WireProtocol,
-    pending: Vec<u8>,
+    frames: FrameBuffer,
     usage: Option<JsonValue>,
     ended: bool,
     final_usage: bool,
@@ -255,7 +488,7 @@ debug_fields!(SseUsage, ended, final_usage);
 impl SseUsage {
     #[must_use]
     pub fn new(protocol: WireProtocol) -> Self {
-        Self { protocol, pending: Vec::new(), usage: None, ended: false, final_usage: false }
+        Self { protocol, frames: FrameBuffer::default(), usage: None, ended: false, final_usage: false }
     }
 
     /// Whether the stream's final event has been read.
@@ -277,18 +510,15 @@ impl SseUsage {
     }
 
     pub fn push(&mut self, chunk: &[u8]) {
-        // A raw carriage return only ever separates lines; JSON escapes it inside strings.
-        self.pending.extend(chunk.iter().copied().filter(|b| *b != b'\r'));
-        while let Some(end) = self.pending.windows(2).position(|w| w == b"\n\n") {
-            let frame: Vec<u8> = self.pending.drain(..end + 2).collect();
-            self.read_frame(&String::from_utf8_lossy(&frame));
+        for frame in self.frames.push(chunk) {
+            self.read_frame(&frame);
         }
     }
 
     /// The usage seen, shaped like `{"usage": ...}` of a non-streamed reply.
     pub fn finish(&mut self) -> Option<JsonValue> {
-        let rest = std::mem::take(&mut self.pending);
-        self.read_frame(&String::from_utf8_lossy(&rest));
+        let rest = self.frames.rest();
+        self.read_frame(&rest);
         self.usage()
     }
 
@@ -396,6 +626,156 @@ mod tests {
         assert_eq!(usage_from_sse(WireProtocol::AnthropicMessages, &stream).unwrap()["usage"], reply["usage"]);
     }
 
+    fn assemble(stream: &str, chunk: usize) -> Result<JsonValue, String> {
+        assemble_as(WireProtocol::AnthropicMessages, stream, chunk)
+    }
+
+    fn assemble_as(protocol: WireProtocol, stream: &str, chunk: usize) -> Result<JsonValue, String> {
+        let mut reply = StreamedReply::new(protocol);
+        stream.as_bytes().chunks(chunk).try_for_each(|part| reply.push(part))?;
+        reply.finish()
+    }
+
+    #[test]
+    fn a_streamed_anthropic_reply_matches_the_complete_one() {
+        let reply = json!({
+            "id": "msg_1", "type": "message", "role": "assistant", "model": "m",
+            "content": [
+                {"type": "thinking", "thinking": "plan", "signature": "sig"},
+                {"type": "text", "text": "Voilà — \r\n done"},
+                {"type": "tool_use", "id": "toolu_1", "name": "lookup", "input": {"id": 7}},
+                {"type": "tool_use", "id": "toolu_2", "name": "list", "input": {}}
+            ],
+            "stop_reason": "tool_use", "stop_sequence": null,
+            "usage": {"input_tokens": 10, "output_tokens": 5, "cache_read_input_tokens": 3}
+        });
+        let stream = reply_to_sse(WireProtocol::AnthropicMessages, &reply, false);
+        for chunk in [1, 7, stream.len()] {
+            assert_eq!(assemble(&stream, chunk).unwrap(), reply, "chunk size {chunk}");
+        }
+    }
+
+    #[test]
+    fn streamed_deltas_join_and_keep_fields_this_version_does_not_know() {
+        let events = |stop: &str, input: &str| {
+            [
+                json!({"type": "message_start", "message": {"content": [], "usage": {"input_tokens": 4, "output_tokens": 1}}}),
+                json!({"type": "ping"}),
+                json!({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}),
+                json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "a"}}),
+                json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "b"}}),
+                json!({"type": "content_block_delta", "index": 0, "delta": {"type": "citations_delta", "citation": {"n": 1}}}),
+                json!({"type": "content_block_delta", "index": 0, "delta": {"type": "citations_delta", "citation": {"n": 2}}}),
+                json!({"type": "content_block_start", "index": 1, "content_block": {"type": "tool_use", "input": {}}}),
+                json!({"type": "content_block_delta", "index": 1, "delta": {"type": "input_json_delta", "partial_json": input}}),
+                json!({"type": "content_block_start", "index": 2, "content_block": {"type": "later", "content": null}}),
+                json!({"type": "content_block_delta", "index": 2, "delta": {"type": "later_delta", "content": "x"}}),
+                json!({"type": "message_delta", "delta": {"stop_reason": stop}, "usage": {"input_tokens": null, "output_tokens": 9}}),
+                json!({"type": "message_stop"}),
+            ]
+            .iter()
+            .map(|event| format!("data: {event}\n\n"))
+            .collect::<String>()
+        };
+        let reply = assemble(&events("tool_use", r#"{"id":1}"#), 5).unwrap();
+        assert_eq!(reply["content"][0], json!({"type": "text", "text": "ab", "citations": [{"n": 1}, {"n": 2}]}));
+        assert_eq!(reply["content"][1]["input"], json!({"id": 1}));
+        assert_eq!(reply["content"][2], json!({"type": "later", "content": "x"}));
+        assert_eq!(reply["usage"], json!({"input_tokens": 4, "output_tokens": 9}));
+        assert_eq!(assemble(&events("max_tokens", r#"{"id""#), 5).unwrap()["content"][1]["input"], json!({}));
+        assert!(assemble(&events("tool_use", r#"{"id""#), 5).unwrap_err().contains("invalid streamed tool input"));
+    }
+
+    #[test]
+    fn streamed_chat_and_responses_replies_match_the_complete_ones() {
+        let events = |events: &[JsonValue]| events.iter().map(|event| format!("data: {event}\n\n")).collect::<String>();
+        let delta = |delta: JsonValue| json!({"id": "c", "object": "chat.completion.chunk", "choices": [{"index": 0, "delta": delta}]});
+        let chat = events(&[
+            delta(json!({"role": "assistant", "content": ""})),
+            delta(json!({"reasoning_content": "th"})),
+            delta(json!({"reasoning_content": "ink", "role": "assistant"})),
+            delta(json!({"content": "He"})),
+            delta(json!({"content": "llo"})),
+            delta(json!({"tool_calls": [{"index": 1, "id": "b", "type": "function", "function": {"name": "two", "arguments": ""}}]})),
+            delta(json!({"tool_calls": [{"index": 0, "id": "a", "type": "function", "function": {"name": "one", "arguments": "{\"x\""}}]})),
+            delta(json!({"tool_calls": [{"index": 0, "function": {"arguments": ":1}"}}]})),
+            json!({"id": "c", "object": "chat.completion.chunk", "choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]}),
+            json!({"id": "c", "object": "chat.completion.chunk", "choices": [], "usage": {"prompt_tokens": 5, "completion_tokens": 2}}),
+        ]) + "data: [DONE]\n\n";
+        let expected = json!({
+            "id": "c", "object": "chat.completion",
+            "choices": [{"index": 0, "finish_reason": "tool_calls", "message": {
+                "role": "assistant", "content": "Hello", "reasoning_content": "think",
+                "tool_calls": [
+                    {"id": "a", "type": "function", "function": {"name": "one", "arguments": "{\"x\":1}"}},
+                    {"id": "b", "type": "function", "function": {"name": "two", "arguments": ""}}
+                ]
+            }}],
+            "usage": {"prompt_tokens": 5, "completion_tokens": 2}
+        });
+        let response = json!({"id": "r", "status": "completed", "output": [{"type": "message"}], "usage": {"input_tokens": 3}});
+        let responses = events(&[
+            json!({"type": "response.created", "response": {"id": "r", "status": "in_progress"}}),
+            json!({"type": "response.output_text.delta", "delta": "hi"}),
+            json!({"type": "response.completed", "response": response}),
+        ]);
+        for chunk in [1, 11, 10_000] {
+            assert_eq!(assemble_as(WireProtocol::OpenAiChat, &chat, chunk).unwrap(), expected);
+            assert_eq!(assemble_as(WireProtocol::OpenAiResponses, &responses, chunk).unwrap(), response);
+        }
+    }
+
+    #[test]
+    fn streamed_chat_choices_may_arrive_in_any_order() {
+        let part = |index: usize, text: &str, stop: JsonValue| {
+            let call = json!([{"index": 0, "id": text, "function": {"name": text}}]);
+            let delta = json!({"content": text, "tool_calls": call});
+            format!("data: {}\n\n", json!({"choices": [{"index": index, "delta": delta, "finish_reason": stop}]}))
+        };
+        let stream = part(1, "one", json!("stop")) + &part(0, "zero", json!("length")) + "data: [DONE]\n\n";
+        let reply = assemble_as(WireProtocol::OpenAiChat, &stream, 7).unwrap();
+        for (index, text, stop) in [(0, "zero", "length"), (1, "one", "stop")] {
+            let choice = &reply["choices"][index];
+            assert_eq!((&choice["index"], &choice["finish_reason"]), (&json!(index), &json!(stop)));
+            assert_eq!((&choice["message"]["content"], &choice["message"]["tool_calls"][0]["id"]), (&json!(text), &json!(text)));
+        }
+    }
+
+    #[test]
+    fn a_chat_stream_cut_before_done_is_an_error() {
+        let stream = format!("data: {}\n\n", json!({"choices": [{"index": 0, "delta": {"content": "a"}, "finish_reason": "stop"}]}));
+        assert_eq!(assemble_as(WireProtocol::OpenAiChat, &stream, 9).unwrap_err(), "stream ended before its final event");
+        assert!(assemble_as(WireProtocol::OpenAiChat, &(stream + "data: [DONE]\n\n"), 9).is_ok());
+    }
+
+    #[test]
+    fn a_reply_starts_when_the_model_begins_generating() {
+        use WireProtocol::{AnthropicMessages, OpenAiChat, OpenAiResponses};
+        for (protocol, before, first) in [
+            (
+                AnthropicMessages,
+                json!({"type": "message_start", "message": {"content": []}}),
+                json!({"type": "content_block_start", "index": 0, "content_block": {"type": "thinking", "thinking": ""}}),
+            ),
+            (OpenAiChat, json!({"choices": []}), json!({"choices": [{"index": 0, "delta": {"role": "assistant", "content": ""}}]})),
+            (OpenAiResponses, json!({"type": "response.created"}), json!({"type": "response.output_item.added"})),
+        ] {
+            let mut reply = StreamedReply::new(protocol);
+            reply.push(format!("data: {before}\n\n").as_bytes()).unwrap();
+            assert!(!reply.started(), "{before}");
+            reply.push(format!("data: {first}\n\n").as_bytes()).unwrap();
+            assert!(reply.started(), "{first}");
+        }
+    }
+
+    #[test]
+    fn a_cut_or_failed_anthropic_stream_is_an_error() {
+        let start = "data: {\"type\":\"message_start\",\"message\":{\"content\":[]}}\n\n";
+        assert_eq!(assemble(start, 9).unwrap_err(), "stream ended before its final event");
+        let failed = format!("{start}event: error\ndata: {{\"type\":\"error\",\"error\":{{\"type\":\"overloaded_error\"}}}}\n\n");
+        assert!(assemble(&failed, 9).unwrap_err().contains("overloaded_error"));
+    }
+
     #[test]
     fn chat_stream_carries_text_tool_calls_and_requested_usage() {
         let reply = json!({
@@ -462,9 +842,9 @@ mod tests {
         let mut reader = SseUsage::new(WireProtocol::OpenAiChat);
         for byte in stream.as_bytes() {
             reader.push(std::slice::from_ref(byte));
-            assert!(reader.pending.len() < 400);
+            assert!(reader.frames.0.len() < 400);
         }
-        assert_eq!(reader.pending, Vec::<u8>::new());
+        assert_eq!(reader.frames.0, Vec::<u8>::new());
         assert_eq!(reader.finish().unwrap()["usage"], reply["usage"]);
     }
 }
