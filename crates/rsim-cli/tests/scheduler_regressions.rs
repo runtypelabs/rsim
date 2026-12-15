@@ -182,6 +182,21 @@ fn losing_scenarios(f: &mut Fixture, count: usize) {
 }
 
 #[test]
+fn only_designs_that_need_complete_trials_wait_between_them() {
+    for (strategy, shared_entity_guards, waves) in [("full", false, 1), ("full", true, 4), ("early_stop", false, 4), ("halving", false, 4)]
+    {
+        let mut f = Fixture::new();
+        f.1["trials"] = json!(4);
+        f.1["concurrency"] = json!(8);
+        f.1["strategy"] = json!(strategy);
+        f.1["shared_entity_guards"] = json!(shared_entity_guards);
+        assert_eq!(f.report()["completed_episodes"], 8);
+        let seen: std::collections::BTreeSet<_> = f.episodes().iter().map(|ep| ep["telemetry"]["wave_index"].as_u64().unwrap()).collect();
+        assert_eq!(seen.len(), waves, "{strategy}, shared guards: {shared_entity_guards}");
+    }
+}
+
+#[test]
 fn repeated_losses_from_one_source_do_not_trigger_early_stop() {
     let mut f = Fixture::new();
     f.1["trials"] = json!(12);
@@ -598,6 +613,48 @@ async fn streams_first_episode_while_later_work_is_blocked() {
     fs::write(release, "").unwrap();
     task.await.unwrap().unwrap();
     assert!(matches!(first, Ok(Some(RunEvent::EpisodeComplete { completed: 1, planned: 3, .. }))));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn freed_slots_start_later_trials_while_an_earlier_episode_is_blocked() {
+    use rsim_core::scheduler::{RunEvent, RunOptions, execute_run_streaming};
+    use std::time::Duration;
+    let mut f = Fixture::new();
+    f.1["trials"] = json!(4);
+    f.1["concurrency"] = json!(2);
+    let marker = f.0.join("entered");
+    let release = f.0.join("release");
+    f.1["target"] = json!({"kind":"cli_command","command":["sh","-c",
+        r#"if mkdir "$1" 2>/dev/null; then while [ ! -f "$2" ]; do sleep 0.02; done; fi; echo ok"#,
+        "sh",marker,release]});
+    let spec = serde_json::from_value(f.1.clone()).unwrap();
+    let opts = RunOptions {
+        use_cache: false,
+        save_simpacks: false,
+        output_dir: f.0.join("out"),
+        quiet: true,
+        spec_dir: None,
+        cancel: None,
+        unused_scenarios: 0,
+        causal_prefix_reuse: false,
+    };
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let task = tokio::spawn(async move {
+        execute_run_streaming(&spec, &opts, Some("run_overlap".into()), Some(tx), std::collections::HashMap::default(), &[]).await
+    });
+    let mut trials = Vec::new();
+    while trials.len() < 7
+        && let Ok(Some(event)) = tokio::time::timeout(Duration::from_secs(5), rx.recv()).await
+    {
+        if let RunEvent::EpisodeComplete { record, .. } = event {
+            trials.push(record.trial);
+        }
+    }
+    fs::write(release, "").unwrap();
+    task.await.unwrap().unwrap();
+    trials.sort_unstable();
+    assert_eq!(trials, [0, 1, 1, 2, 2, 3, 3], "every other episode finishes while the first one is blocked");
 }
 
 #[tokio::test]

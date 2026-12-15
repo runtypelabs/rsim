@@ -302,10 +302,13 @@ fn lpt_wave_ms(durations: &[f64], concurrency: usize) -> f64 {
 /// - A cell with 0 fresh episodes, 0 prefix reuses, and 0 regrade matches forecasts `$0.0` cost and `0ms` latency.
 /// - A cell needing fresh, forked, or model-regraded episodes requires measured samples for cost and latency;
 ///   if absent, that prediction stays `None` ("leave unknowns blank").
-/// - Wall time sums the scheduler's sequential trial waves (plus Wave-0 warming when enabled), capping
-///   parallelism by the episodes actually present in each wave and `concurrency`.
 #[must_use]
-pub fn build_execution_forecast(cells: Vec<CellForecast>, concurrency: usize, warm_first_wave: bool) -> ExecutionForecast {
+pub fn build_execution_forecast(
+    cells: Vec<CellForecast>,
+    concurrency: usize,
+    warm_first_wave: bool,
+    trial_barriers: bool,
+) -> ExecutionForecast {
     let conc = concurrency.max(1);
     let mut total_cost = Some(0.0_f64);
     let mut latency_known = true;
@@ -360,7 +363,7 @@ pub fn build_execution_forecast(cells: Vec<CellForecast>, concurrency: usize, wa
                     trial_waves.push(Vec::new());
                 }
                 trial_waves[wave_cursor].push(lat);
-                wave_cursor += 1;
+                wave_cursor += usize::from(trial_barriers);
             }
         }
     }
@@ -502,6 +505,7 @@ mod tests {
             ],
             2,
             true,
+            true,
         );
         assert_eq!(forecast.predicted_total_cost_usd, None);
         assert_eq!(forecast.predicted_wall_ms, None);
@@ -525,6 +529,7 @@ mod tests {
             }],
             2,
             false,
+            true,
         );
         assert_eq!(forecast.predicted_total_cost_usd, Some(0.06));
         // 3 sequential trial waves for a single cell (200ms each) take 600ms regardless of concurrency=2.
@@ -570,8 +575,13 @@ mod tests {
             }],
             100,
             false,
+            true,
         );
         assert_eq!(fc.predicted_wall_ms, Some(1_000));
+        for (concurrency, wall_ms) in [(100, 100), (4, 300)] {
+            let overlapping = build_execution_forecast(fc.cells.clone(), concurrency, false, false);
+            assert_eq!(overlapping.predicted_wall_ms, Some(wall_ms));
+        }
 
         // Regrade-only cell with unknown judge latency keeps wall_ms unknown (None), never 0ms.
         let fc_regrade = build_execution_forecast(
@@ -587,6 +597,7 @@ mod tests {
             }],
             4,
             false,
+            true,
         );
         assert_eq!(fc_regrade.predicted_wall_ms, None);
     }

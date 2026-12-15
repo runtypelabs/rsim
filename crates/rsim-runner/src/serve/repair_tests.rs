@@ -173,12 +173,13 @@ async fn repair_executes_only_the_named_cells_without_renumbering_trials() {
     assert_eq!(frames.len(), 4);
     assert_eq!(frames[0]["planned_episodes"], 2);
     assert_eq!(frames[0]["trials"], 3);
-    let replay = &frames[1]["episode"];
+    let cell = |variant: &str| frames[1..3].iter().map(|frame| &frame["episode"]).find(|ep| ep["variantId"] == variant).unwrap();
+    let replay = cell("a");
     assert_eq!(replay["variantId"], "a");
     assert_eq!(replay["scenarioId"], "y");
     assert_eq!(replay["trialIndex"], 1);
     assert_eq!(replay["passed"], true);
-    let regrade = &frames[2]["episode"];
+    let regrade = cell("b");
     assert_eq!(regrade["variantId"], "b");
     assert_eq!(regrade["scenarioId"], "x");
     assert_eq!(regrade["trialIndex"], 2);
