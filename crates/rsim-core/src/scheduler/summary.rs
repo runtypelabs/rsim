@@ -88,6 +88,7 @@ struct Tally {
 
 struct CollectionPolicy {
     retain: bool,
+    lean: bool,
     fingerprint: bool,
     collect_observations: bool,
 }
@@ -118,7 +119,7 @@ pub(super) struct Summary<'a> {
 }
 
 impl<'a> Summary<'a> {
-    pub(super) fn new(spec: &'a RunSpec, planned: usize, carried: &[CarriedEpisode], retain: bool, bounded: bool) -> Self {
+    pub(super) fn new(spec: &'a RunSpec, planned: usize, carried: &[CarriedEpisode], retain: bool, lean: bool, bounded: bool) -> Self {
         let mut observations: HashMap<_, Vec<_>> = HashMap::new();
         for observation in carried.iter().filter_map(CarriedEpisode::observation) {
             observations.entry(observation.variant_id.clone()).or_default().push(observation);
@@ -129,6 +130,7 @@ impl<'a> Summary<'a> {
             tallies: bounded.then(|| spec.variants.iter().map(|v| (v.id.as_str(), Tally::default())).collect()),
             policy: CollectionPolicy {
                 retain,
+                lean,
                 fingerprint: spec.variants.len() > 1,
                 collect_observations: !bounded || spec.strategy != SearchStrategy::Full,
             },
@@ -195,7 +197,7 @@ impl<'a> Summary<'a> {
         )
     }
 
-    pub(super) async fn complete(&mut self, r: EpisodeRecord, observer: Option<&RunObserver>) -> anyhow::Result<()> {
+    pub(super) async fn complete(&mut self, mut r: EpisodeRecord, observer: Option<&RunObserver>) -> anyhow::Result<()> {
         self.completed += 1;
         self.scope.add(r.scope());
         if self.policy.collect_observations && r.grade.status == GradeStatus::Graded {
@@ -241,6 +243,9 @@ impl<'a> Summary<'a> {
 
         let item = if self.policy.retain {
             let copy = observer.map(|_| Box::new(r.clone()));
+            if self.policy.lean {
+                super::artifacts::drop_replay_payload(&mut r);
+            }
             self.records.push(r);
             copy
         } else {
