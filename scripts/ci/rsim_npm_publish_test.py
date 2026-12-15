@@ -58,7 +58,7 @@ class PublishTest(unittest.TestCase):
 
     def publish(self, **extra):
         env = {**os.environ, "PATH": f"{self.root / 'bin'}:{os.environ['PATH']}",
-               "REGISTRY": str(self.root / "registry"), "VERSION": VERSION, "SERVE_ATTEMPTS": "5", "SERVE_DELAY": "0", **extra}
+               "REGISTRY": str(self.root / "registry"), "VERSION": VERSION, "SERVE_TIMEOUT": "5", "SERVE_DELAY": "0.1", **extra}
         result = subprocess.run(["bash", SCRIPT, "packed"], cwd=self.root, env=env, text=True, capture_output=True)
         log = self.root / "registry" / "attempts"
         return result, log.read_text().split() if log.exists() else []
