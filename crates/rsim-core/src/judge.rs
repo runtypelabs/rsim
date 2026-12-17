@@ -65,6 +65,8 @@ impl std::fmt::Display for JudgeError {
 
 impl std::error::Error for JudgeError {}
 
+const ANTHROPIC_JUDGE_MAX_TOKENS: u32 = 8192;
+
 /// One rubric judgment: the criterion and pass mark, and the episode evidence it is judged on.
 #[derive(Clone, Copy)]
 pub(crate) struct RubricCase<'a> {
@@ -376,7 +378,7 @@ impl JudgeEngine {
              Respond with strict JSON only: {{\"score\": 0.0..1.0, \"reasoning\": \"concise 1 sentence\"}}"
         );
 
-        let req = json!({
+        let mut req = json!({
             "model": self.config.model,
             "temperature": 0.0,
             "response_format": { "type": "json_object" },
@@ -385,6 +387,11 @@ impl JudgeEngine {
                 {"role": "user", "content": prompt}
             ]
         });
+
+        // INVARIANT: Claude counts thinking against max_tokens, so a small limit can end before the verdict.
+        if matches!(llm.spec(), LlmSpec::Anthropic { .. }) {
+            req["max_tokens"] = json!(ANTHROPIC_JUDGE_MAX_TOKENS);
+        }
 
         let resp = llm.reserved_chat(&req, hold).await.map_err(|err| {
             let failure = err.downcast_ref::<crate::inference::InferenceFailure>();
