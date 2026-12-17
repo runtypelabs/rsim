@@ -20,9 +20,16 @@ fn cap(limit: u64) -> JsonValue {
 
 #[tokio::test]
 async fn refused_admission_drains_the_other_active_episode_before_failing_the_run() {
-    let mut host = host(|mut body| {
+    let refused = tokio_util::sync::CancellationToken::new();
+    let mut host = host(move |mut body| {
         if body["trialIndex"] == 0 {
-            return (StatusCode::SERVICE_UNAVAILABLE, [("x-rsim-pre-dispatch", "true")]).into_response();
+            // INVARIANT: Drop the open body only once the runner has received and rejected the response headers.
+            let guard = refused.clone().drop_guard();
+            let stream = futures::stream::once(async move {
+                let _guard = guard;
+                std::future::pending::<Result<String, std::io::Error>>().await
+            });
+            return (StatusCode::SERVICE_UNAVAILABLE, [("x-rsim-pre-dispatch", "true")], Body::from_stream(stream)).into_response();
         }
         if body.get("turnIndex").is_none() {
             body["episodeLimitMicrousd"] = json!(3400);
@@ -30,11 +37,15 @@ async fn refused_admission_drains_the_other_active_episode_before_failing_the_ru
         }
         let mut response = fixture()["response"].clone();
         response["trialIndex"] = body["trialIndex"].clone();
-        Json(response).into_response()
+        let ready = refused.clone();
+        Response::new(Body::from_stream(futures::stream::once(async move {
+            ready.cancelled().await;
+            Ok::<_, std::io::Error>(response.to_string())
+        })))
     })
     .await;
     let mut req = authorized();
-    req.spec.trials = 2;
+    req.spec.trials = 3;
     req.spec.concurrency = 2;
     let events = frames(execute(&host.state, req).await).await;
     assert_eq!(events.len(), 3, "{events:?}");
