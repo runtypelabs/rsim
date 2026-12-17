@@ -19,6 +19,36 @@ fn cap(limit: u64) -> JsonValue {
 }
 
 #[tokio::test]
+async fn refused_admission_drains_the_other_active_episode_before_failing_the_run() {
+    let mut host = host(|mut body| {
+        if body["trialIndex"] == 0 {
+            return (StatusCode::SERVICE_UNAVAILABLE, [("x-rsim-pre-dispatch", "true")]).into_response();
+        }
+        if body.get("turnIndex").is_none() {
+            body["episodeLimitMicrousd"] = json!(3400);
+            return Json(body).into_response();
+        }
+        let mut response = fixture()["response"].clone();
+        response["trialIndex"] = body["trialIndex"].clone();
+        Json(response).into_response()
+    })
+    .await;
+    let mut req = authorized();
+    req.spec.trials = 2;
+    req.spec.concurrency = 2;
+    let events = frames(execute(&host.state, req).await).await;
+    assert_eq!(events.len(), 3, "{events:?}");
+    assert_eq!(events[1]["episode"]["trialIndex"], 1);
+    assert_eq!(events[2]["event"], "run_error");
+    let mut calls = Vec::new();
+    while let Ok(body) = host.requests.try_recv() {
+        calls.push((body["trialIndex"].as_u64().unwrap(), body["turnIndex"].as_u64()));
+    }
+    calls.sort();
+    assert_eq!(calls, [(0, None), (1, None), (1, Some(0))]);
+}
+
+#[tokio::test]
 async fn a_selected_trial_never_reserves_a_budget_for_an_omitted_cell() {
     use rsim_core::cell_selection::CellSelection;
     let mut host = host(|mut request| {

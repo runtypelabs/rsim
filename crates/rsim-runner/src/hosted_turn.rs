@@ -364,6 +364,12 @@ impl TargetBinding {
             .await
             .map_err(|_| anyhow!("hosted turn unavailable; outcome unknown"))?;
         let status = response.status().as_u16();
+        if status == 503
+            && matches!(route, "budget" | "turn" | "user")
+            && response.headers().get_all("x-rsim-pre-dispatch").iter().map(HeaderValue::as_bytes).eq([b"true".as_slice()])
+        {
+            return Err(rsim_core::hosted_turn::UnsentEpisode.into());
+        }
         ensure!(
             response.status().is_success() || (route == "state" && matches!(status, 422 | 502)),
             "hosted turn rejected (HTTP {status})"

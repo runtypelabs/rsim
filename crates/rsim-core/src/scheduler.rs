@@ -738,6 +738,7 @@ pub async fn execute_run_observed(
 
     let search_budget_left = || !llm.run_budget.exhausted() && llm.run_budget.committed(&run_spend_microusd) < run_budget_microusd;
     let mut task_error = None;
+    let mut refusal = None;
     let mut warm_gate = WarmGate::new(spec.variants.len(), do_warm);
     for (wave_idx, (wave_trial, wave)) in (usize::from(do_warm)..).zip(waves) {
         if cancel.is_cancelled() || uncertain() {
@@ -820,6 +821,7 @@ pub async fn execute_run_observed(
         loop {
             warm_gate.drain();
             while task_error.is_none()
+                && refusal.is_none()
                 && futs.len() < affordable_concurrency()
                 && !cancel.is_cancelled()
                 && !uncertain()
@@ -1071,8 +1073,11 @@ pub async fn execute_run_observed(
                 break;
             };
             let result: (CacheSlots, _) = match joined.map_err(anyhow::Error::from) {
+                Ok((_, Err(error))) if hosted && error.is::<crate::hosted_turn::UnsentEpisode>() => {
+                    refusal.get_or_insert(error);
+                    continue;
+                }
                 Err(error) | Ok((_, Err(error))) => {
-                    // Drain already completed tasks, but never replace the first error with a sibling's cancellation.
                     if task_error.is_none() {
                         task_error = Some(error);
                         futs.abort_all();
@@ -1137,7 +1142,7 @@ pub async fn execute_run_observed(
             };
             summary.complete(rec, observer.as_ref()).await?;
         }
-        if task_error.is_some() {
+        if task_error.is_some() || refusal.is_some() {
             break;
         }
 
@@ -1218,7 +1223,7 @@ pub async fn execute_run_observed(
         target.shutdown().await;
         plane.shutdown();
     }
-    if let Some(error) = task_error {
+    if let Some(error) = task_error.or(refusal) {
         return Err(match episode_log {
             Some(log) => log.abandon(error),
             None => error,
