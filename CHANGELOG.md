@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.9.6
+
+### Fixes
+
+- When a host confirms that a conversation never started, finish the other active conversations before reporting the failure. Do not repeat the refused conversation.
+
 ## 0.9.5
 
 ### Fixes
