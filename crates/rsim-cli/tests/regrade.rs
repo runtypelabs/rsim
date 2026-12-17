@@ -294,6 +294,32 @@ async fn changed_rubric_calls_only_the_judge_and_a_threshold_edit_reuses_the_sco
     server.abort();
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_claude_judge_that_thinks_first_has_room_for_its_verdict() {
+    let f = Fixture::new();
+    let mut spec = experiment();
+    spec["variants"].as_array_mut().unwrap().truncate(1);
+    f.run(&spec);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let judge =
+        json!({"kind":"anthropic","api_key_env":"RSIM_TEST_PROVIDER","base_url":format!("http://{}", listener.local_addr().unwrap())});
+    let app = Router::new().fallback(post(|Json(body): Json<Value>| async move {
+        let verdict = json!({"type":"text","text":r#"{"score":0.9,"reasoning":"Useful"}"#});
+        let fits = body["max_tokens"].as_u64().unwrap() > 4000;
+        Json(json!({"id":"m","type":"message","role":"assistant","model":body["model"],
+            "content":if fits { json!([verdict]) } else { json!([]) },
+            "stop_reason":if fits { "end_turn" } else { "max_tokens" },
+            "usage":{"input_tokens":100,"output_tokens":20}}))
+    }));
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let checks = json!({"judge_llm":judge,"judge_model":"separate-judge",
+        "assertions":[{"kind":"llm_rubric","rubric_id":"why","criterion":"Explains the answer","min_score":0.6}]});
+    let receipt = f.regrade(&checks, &[], 0);
+    assert_eq!(receipt["scoring_failed"], 0);
+    assert_eq!(receipt["rows"][0]["passed"], true);
+    server.abort();
+}
+
 #[test]
 fn supports_composable_validators_and_explicit_decision_checks_on_frozen_runs() {
     let f = Fixture::new();
