@@ -28,6 +28,17 @@ pub const TARGET_REPLAY_REPLY: &str = "target-turns/replay-reply-v1";
 pub const TARGET_REPLAY_TOOLS: &str = "target-turns/replay-tools-v1";
 pub const TARGET_BUDGET: &str = "target-turns/budget-v1";
 
+#[derive(Debug)]
+pub struct UnsentEpisode;
+
+impl std::fmt::Display for UnsentEpisode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the host refused the episode before dispatch")
+    }
+}
+
+impl std::error::Error for UnsentEpisode {}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BudgetRequest<'a> {

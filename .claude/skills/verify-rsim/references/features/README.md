@@ -71,6 +71,10 @@ its correction and two goal checks count as five user operations but only two
 target turns. A malformed opening twice produces zero target turns, no target
 charge and no score. The fixture does not need a live binding.
 
+For a hosted refusal before dispatch, check that the other active trial still
+delivers its result before the terminal error. A missing receipt without the
+explicit refusal marker must still stop the run immediately.
+
 Run `cargo test --locked -p rsim-core -p rsim-runner attempt_episode_cache`
 to exercise attempt-local storage, including rejected unmetered combinations,
 a full database and two attempts on one warm server. Both attempts must report
