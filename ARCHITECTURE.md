@@ -46,7 +46,9 @@ entry points. Neither contains simulation logic.
    and `rsim diff` print those layers and decide nothing themselves. `scope` names
    what each episode covers (end to end, from a recorded state, step agreement or
    unknown) and identifies the recording by id and digest; `episode` builds that
-   provenance once, and `comparison` counts it per pair.
+   provenance once, and `comparison` counts it per pair. `stamp` records which
+   versions the report is true of: full SHA-256 digests of each arm's prompt and
+   tools, the checks and the scenarios, with the judge and model names.
 8. **Record.** `pack` writes each episode as a `.simpack.json` flight recorder, which
    `fork`, `regrade`, `diagnose` and `step_replay` read back. `cache` stores reusable
    generations in SQLite.

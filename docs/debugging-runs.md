@@ -7,6 +7,53 @@ Every `rsim run` writes a self-contained output directory (`.rsim-out/` by defau
 - `packs/<variant>_<scenario>_t<trial>.simpack.json` — per-episode replay recordings with a SQLite snapshot after every turn (`--no-simpacks` disables them).
 - `report.html` — single-file static report with no `<script>` tags (`--no-html` disables it).
 
+## Tell which versions a result is true of
+
+`report.json` names the rsim build and the time it was written (`engine_version`,
+`created_at` in RFC 3339 UTC), and its `stamp` lists what the result depends on.
+Store the stamp with a result, and recompute it later: if a digest differs, that
+input changed and the stored result may no longer apply.
+
+```json
+"engine_version": "0.9.7",
+"created_at": "2026-12-22T10:15:00Z",
+"stamp": {
+  "schema": "stamp/v1",
+  "turns": { "digest": "9f2c…", "scenarios": 1, "trials": 2 },
+  "judge": { "model": "simulated-judge", "prompt_version": "rsim-judge-v2", "checks_digest": "51ab…", "checks": 3 },
+  "arms": [
+    { "variant_id": "baseline", "is_baseline": true, "model": "mock", "resolved_models": ["mock"],
+      "prompt_digest": "0d4e…", "tools_digest": "c7a1…" }
+  ]
+}
+```
+
+- `arms[].model` is the model the arm requests: the variant's `model`, after its
+  `model_map` or `model_override`. An agent that picks its own model can request
+  another one.
+- `arms[].resolved_models` lists the model names the provider returned on the
+  responses rsim served to that arm in this run, sorted. It is absent when no
+  response named a model, for example when the agent calls its model directly.
+- `arms[].prompt_digest` covers the system prompt with memory and skill blocks, and
+  the variant's `system_append`, `system_replace` and `system_text_replace`.
+- `arms[].tools_digest` covers each world tool's name, description, read-only flag
+  and input schema in declared order, the variant's `tool_surface`, and its
+  `tool_description_overrides`. Tool handlers (SQL, static responses) are not included.
+- `judge.checks_digest` covers every scenario's checks and `frozen_grading` (by scenario id),
+  `judge_sample_rate`, `grade_trace_seeds`, and the judge prompt version and
+  instructions. `judge.model` is the model that scores `llm_rubric` checks.
+- `turns.digest` covers every scenario except its checks and `frozen_grading`: persona, messages, user
+  simulator, trace seed, turn limit and faults. Scenario order does not matter.
+
+Each digest is the lowercase hex SHA-256 of a canonical JSON document: object keys
+sorted, no whitespace between tokens, strings escaped as JSON, and lists kept in
+order except the scenario lists, which are sorted by scenario id. Text inside a
+value, such as a prompt, is hashed exactly as written. The stamp holds only
+digests, names, counts and versions, never prompts, tool arguments or
+conversation text. Reports from older rsim versions have none of these fields. Rebuilding
+`report.html` and `rsim regrade` leave `report.json` unchanged; a carried or
+repaired run writes a new stamp for the spec it ran.
+
 ## Fork a failed episode from turn `k`
 
 The [replay benchmark](../examples/replay-benchmark/README.md) measures, on synthetic tasks with the mock model, how much a fork saves at each turn and which regressions it misses because the change took effect in a turn it kept frozen.

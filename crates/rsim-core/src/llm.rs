@@ -133,6 +133,7 @@ pub struct LlmResponse {
     pub retry_after_ms: Option<u64>,
     pub retries: u32,
     pub backoff_ms: u64,
+    pub resolved_model: Option<String>,
 }
 
 impl LlmUsage {
@@ -153,12 +154,22 @@ impl LlmUsage {
 impl LlmResponse {
     fn ok(body: JsonValue, usage: LlmUsage, start: Instant) -> Self {
         let latency_ms = crate::wire::duration_ms(start.elapsed());
-        Self { body, usage, latency_ms, rate_limited: false, retry_after_ms: None, retries: 0, backoff_ms: 0 }
+        let resolved_model = reported_model(&body);
+        Self { body, usage, latency_ms, rate_limited: false, retry_after_ms: None, retries: 0, backoff_ms: 0, resolved_model }
     }
 
     fn rate_limited(body: JsonValue, retry_after_ms: u64, start: Instant) -> Self {
-        Self { rate_limited: true, retry_after_ms: Some(retry_after_ms), ..Self::ok(body, LlmUsage::default(), start) }
+        Self {
+            rate_limited: true,
+            retry_after_ms: Some(retry_after_ms),
+            resolved_model: None,
+            ..Self::ok(body, LlmUsage::default(), start)
+        }
     }
+}
+
+pub(crate) fn reported_model(body: &JsonValue) -> Option<String> {
+    body.get("model").and_then(JsonValue::as_str).map(str::trim).filter(|model| !model.is_empty()).map(str::to_owned)
 }
 
 /// Episode error text for an upstream LLM request that hit `llm_timeout_secs`.
@@ -437,7 +448,7 @@ impl LlmBackend {
                 Ok(LlmResponse { body: openai_body, ..anth_resp })
             }
             LlmSpec::Google { base_url, api_key_env, model_override } => {
-                let mut patched = compatible_chat_body(body, "gemini", model_override.as_deref());
+                let mut patched = compatible_chat_body(body, GOOGLE_MODEL_PREFIX, model_override.as_deref());
                 for msg in patched.get_mut("messages").and_then(|v| v.as_array_mut()).into_iter().flatten() {
                     for tc in msg.get_mut("tool_calls").and_then(|v| v.as_array_mut()).into_iter().flatten() {
                         if tc.pointer("/extra_content/google/thought_signature").is_none() && tc.is_object() {
@@ -452,7 +463,7 @@ impl LlmBackend {
                 let acct = self.resolve_key(account_id_env, &["CF_ACCOUNT_ID", "CLOUDFLARE_ACCOUNT_ID"])?;
                 let tok = self.resolve_key(api_token_env, &["CLOUDFLARE_API_TOKEN", "CF_AI_GATEWAY_TOKEN"])?;
                 let base_url = format!("https://api.cloudflare.com/client/v4/accounts/{acct}/ai/v1");
-                let patched = compatible_chat_body(body, "@cf/", model_override.as_deref());
+                let patched = compatible_chat_body(body, CLOUDFLARE_MODEL_PREFIX, model_override.as_deref());
                 self.forward_openai_with_key(&patched, &base_url, (&tok, "cloudflare_ai"), ready).await
             }
         }
@@ -848,6 +859,21 @@ async fn read_reply(
         }
     }
     Ok(reply.finish())
+}
+
+const GOOGLE_MODEL_PREFIX: &str = "gemini";
+const CLOUDFLARE_MODEL_PREFIX: &str = "@cf/";
+
+pub(crate) fn sent_model(llm: &LlmSpec, model: &str) -> String {
+    let (prefix, fallback) = match llm {
+        LlmSpec::Google { model_override, .. } => (GOOGLE_MODEL_PREFIX, model_override),
+        LlmSpec::CloudflareAi { model_override, .. } => (CLOUDFLARE_MODEL_PREFIX, model_override),
+        _ => return model.to_owned(),
+    };
+    match fallback {
+        Some(fallback) if !model.starts_with(prefix) => fallback.clone(),
+        _ => model.to_owned(),
+    }
 }
 
 fn compatible_chat_body(body: &JsonValue, model_prefix: &str, model_override: Option<&str>) -> JsonValue {

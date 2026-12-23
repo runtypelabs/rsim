@@ -25,7 +25,7 @@ use axum::routing::post;
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value as JsonValue, json};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
@@ -182,6 +182,7 @@ pub struct EpisodeIntercept {
     pub proxy_overhead_us: Mutex<Vec<u64>>,
     /// The first model request body as sent upstream, after this variant's mutations.
     pub first_llm_request: Mutex<Option<JsonValue>>,
+    pub resolved_models: Mutex<BTreeSet<String>>,
     /// Set when a variant override or wire hook could not be applied.
     pub override_error: Mutex<Option<String>>,
     /// Signatures of wire-observed tool exchanges already recorded on `tool_calls`.
@@ -246,6 +247,7 @@ impl EpisodeIntercept {
             tool_counts: Mutex::new(cfg.initial_tool_counts),
             proxy_overhead_us: Mutex::new(Vec::new()),
             first_llm_request: Mutex::new(None),
+            resolved_models: Mutex::new(BTreeSet::new()),
             override_error: Mutex::new(None),
             seen_wire_exchanges: Mutex::new(HashSet::new()),
             response_tools: Mutex::new(Vec::new()),
@@ -739,6 +741,9 @@ fn llm_success_response(
                 });
             }
         }
+    }
+    if let Some(model) = resp.resolved_model.take() {
+        ep.resolved_models.locked().insert(model);
     }
     ep.record_response_tools(protocol, &resp.body);
     ep.record_usage(&resp.usage);

@@ -84,6 +84,10 @@ pub enum RunEvent {
 pub struct RunReport {
     pub run_id: String,
     pub spec_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_at: Option<String>,
     pub strategy: SearchStrategy,
     #[serde(default)]
     pub search_only: bool,
@@ -171,6 +175,8 @@ pub struct RunReport {
     pub cell_telemetry: Vec<CellTelemetry>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub forecast_backtest: Option<ForecastBacktest>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stamp: Option<crate::stamp::RunStamp>,
     pub variants: Vec<VariantComparison>,
     pub run_dir: Option<String>,
     pub html_report: Option<String>,
@@ -688,6 +694,7 @@ pub async fn execute_run_observed(
     let mut halving_attempted = false;
     let mut halving_note = None;
     let mut phases = PhaseTotals::default();
+    let mut resolved_models: BTreeMap<String, std::collections::BTreeSet<String>> = BTreeMap::new();
     let mut cache_hits = 0usize;
     let mut regraded_episodes = 0usize;
     let mut causal_prefix_reused_episodes = 0usize;
@@ -1094,6 +1101,9 @@ pub async fn execute_run_observed(
                 continue;
             }
             phases.observe(&rec, meta_opt.as_ref());
+            if !rec.resolved_models.is_empty() {
+                resolved_models.entry(rec.variant_id.clone()).or_default().extend(rec.resolved_models.iter().cloned());
+            }
             if let Some(ref mut tel) = rec.telemetry {
                 tel.wave_index = if slots.warms_prefix { 0 } else { wave_idx };
                 tel.is_warming_wave = slots.warms_prefix;
@@ -1410,6 +1420,8 @@ pub async fn execute_run_observed(
     let mut report = RunReport {
         run_id: run_id.clone(),
         spec_name: spec.name.clone(),
+        engine_version: Some(env!("CARGO_PKG_VERSION").to_owned()),
+        created_at: Some(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)),
         strategy: spec.strategy,
         search_only,
         wave_cache_warming: do_warm,
@@ -1461,6 +1473,7 @@ pub async fn execute_run_observed(
         rate_limits: Some(rate_limits.clone()),
         cell_telemetry,
         forecast_backtest,
+        stamp: Some(crate::stamp::stamp_run(spec, &judge.config().model, &resolved_models)),
         variants,
         run_dir: write_artifacts.then(|| run_dir.display().to_string()),
         html_report: None,

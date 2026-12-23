@@ -473,6 +473,11 @@ impl FrozenGrading {
         spec.scenarios.iter().any(|sc| sc.frozen_grading.as_ref().is_some_and(Self::needs_judge))
     }
 
+    #[must_use]
+    pub(crate) fn check_count(&self) -> usize {
+        self.checks.len()
+    }
+
     pub fn state_check_ids(&self) -> Vec<&str> {
         self.checks
             .iter()

@@ -9,7 +9,13 @@ class EvidenceTest(unittest.TestCase):
         pairs = dict(scheduled_pairs=2, comparable_pairs=2, wins=2, losses=0, ties=0, scenarios=1, fresh_pairs=2,
                      reused_pairs=0, source_mean=1.0, sources=dict(total=1, any_loss=0, all_wins=1, any_win=1, all_losses=0),
                      scope_pairs=dict(end_to_end=2, recorded_state=0, unknown=0))
+        digest = "ab" * 32
+        stamp = dict(schema="stamp/v1", turns=dict(digest=digest, scenarios=1, trials=2),
+                     judge=dict(model="simulated-judge", prompt_version="v", checks_digest=digest, checks=1),
+                     arms=[dict(variant_id=variant, is_baseline=variant == "baseline", model="mock", resolved_models=["mock"],
+                                prompt_digest=digest, tools_digest=digest) for variant in ("baseline", "policy_checked")])
         self.report = dict(spec_name="rsim-showcase", run_id="r", planned_episodes=4,
+                           engine_version="0.0.0", created_at="2026-01-01T00:00:00Z", stamp=stamp,
                            completed_episodes=4, cache_hits=0, scheduled_per_variant=2, episodes_per_sec=4.0, total_tool_calls=6,
                            strategy="full", search_only=False, pruned_episodes=0,
                            scope=dict(end_to_end=4, recorded_state=0, unknown=0),
