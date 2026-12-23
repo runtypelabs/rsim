@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 mod run_cache;
 
 pub const JUDGE_PROMPT_VERSION: &str = "rsim-judge-v2";
-const JUDGE_SYSTEM_PROMPT: &str = "You are an independent simulation grader. Return strict JSON only with numeric score in [0,1] and a concise 1-sentence reasoning string.";
+pub(crate) const JUDGE_SYSTEM_PROMPT: &str = "You are an independent simulation grader. Return strict JSON only with numeric score in [0,1] and a concise 1-sentence reasoning string.";
 
 /// Explicit configuration for the independent Tier-2 LLM Judge.
 #[derive(Debug, Clone, Serialize, Deserialize)]

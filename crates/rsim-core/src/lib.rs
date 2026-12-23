@@ -54,6 +54,7 @@ pub mod scope;
 pub mod sim_user;
 pub mod spec;
 pub mod sse;
+pub mod stamp;
 pub mod stats;
 pub mod step_replay;
 mod sync;

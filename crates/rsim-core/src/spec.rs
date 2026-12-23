@@ -472,8 +472,16 @@ impl WorldSpec {
     /// and static response payloads.
     #[must_use]
     pub fn surface_hash(&self) -> String {
-        let tool_surfaces: Vec<Value> = self
-            .tools
+        content_hash(&serde_json::json!({
+            "schema_sql": &self.schema_sql,
+            "seed_sql": &self.seed_sql,
+            "tools": self.tool_definitions(),
+        }))
+    }
+
+    #[must_use]
+    pub fn tool_definitions(&self) -> Vec<Value> {
+        self.tools
             .iter()
             .map(|t| {
                 let schema = match &t.mode {
@@ -490,12 +498,7 @@ impl WorldSpec {
                     "schema": schema,
                 })
             })
-            .collect();
-        content_hash(&serde_json::json!({
-            "schema_sql": &self.schema_sql,
-            "seed_sql": &self.seed_sql,
-            "tools": tool_surfaces,
-        }))
+            .collect()
     }
 
     /// Per-tool digest of the handler implementation (`sql` + query/execute mode, static response, or recorded).

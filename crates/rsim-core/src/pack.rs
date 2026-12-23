@@ -152,6 +152,8 @@ pub struct EpisodeRecord {
     pub recorded_request_replay: Option<crate::recorded_turn::RecordedRequestReplay>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first_llm_request: Option<JsonValue>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub resolved_models: Vec<String>,
     /// Measured per-episode telemetry (cold/warm wave, role costs, latencies, retries, cache counts).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub telemetry: Option<crate::forecast::EpisodeTelemetry>,

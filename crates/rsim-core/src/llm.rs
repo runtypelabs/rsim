@@ -133,6 +133,7 @@ pub struct LlmResponse {
     pub retry_after_ms: Option<u64>,
     pub retries: u32,
     pub backoff_ms: u64,
+    pub resolved_model: Option<String>,
 }
 
 impl LlmUsage {
@@ -153,12 +154,22 @@ impl LlmUsage {
 impl LlmResponse {
     fn ok(body: JsonValue, usage: LlmUsage, start: Instant) -> Self {
         let latency_ms = crate::wire::duration_ms(start.elapsed());
-        Self { body, usage, latency_ms, rate_limited: false, retry_after_ms: None, retries: 0, backoff_ms: 0 }
+        let resolved_model = reported_model(&body);
+        Self { body, usage, latency_ms, rate_limited: false, retry_after_ms: None, retries: 0, backoff_ms: 0, resolved_model }
     }
 
     fn rate_limited(body: JsonValue, retry_after_ms: u64, start: Instant) -> Self {
-        Self { rate_limited: true, retry_after_ms: Some(retry_after_ms), ..Self::ok(body, LlmUsage::default(), start) }
+        Self {
+            rate_limited: true,
+            retry_after_ms: Some(retry_after_ms),
+            resolved_model: None,
+            ..Self::ok(body, LlmUsage::default(), start)
+        }
     }
+}
+
+pub(crate) fn reported_model(body: &JsonValue) -> Option<String> {
+    body.get("model").and_then(JsonValue::as_str).map(str::trim).filter(|model| !model.is_empty()).map(str::to_owned)
 }
 
 /// Episode error text for an upstream LLM request that hit `llm_timeout_secs`.
