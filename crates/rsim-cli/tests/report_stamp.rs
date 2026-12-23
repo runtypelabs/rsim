@@ -1,4 +1,4 @@
-#![allow(clippy::unwrap_used, reason = "test helpers panic on failure by design; clippy only exempts #[test] functions")]
+#![expect(clippy::unwrap_used, reason = "test helpers panic on failure by design; clippy only exempts #[test] functions")]
 
 use rsim_core::scheduler::RunReport;
 use serde_json::Value;

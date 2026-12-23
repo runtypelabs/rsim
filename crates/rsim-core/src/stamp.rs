@@ -1,3 +1,4 @@
+use crate::frozen_grading::FrozenGrading;
 use crate::spec::{RunSpec, ScenarioSpec, VariantSpec};
 use crate::wire::canonical_json_string;
 use serde::{Deserialize, Serialize};
@@ -84,7 +85,8 @@ fn judge_checks_digest(spec: &RunSpec) -> String {
 fn requested_model(variant: &VariantSpec, spec: &RunSpec) -> String {
     let written = variant.effective_model(&spec.llm);
     let mutation = &variant.mutation;
-    mutation.model_override.clone().or_else(|| mutation.model_map.get(&written).cloned()).unwrap_or(written)
+    let asked = mutation.model_override.clone().or_else(|| mutation.model_map.get(&written).cloned()).unwrap_or(written);
+    crate::llm::sent_model(&spec.llm, &asked)
 }
 
 fn prompt_digest(variant: &VariantSpec) -> String {
@@ -126,7 +128,11 @@ pub fn stamp_run(spec: &RunSpec, judge_model: &str, resolved_models: &BTreeMap<S
             model: judge_model.to_owned(),
             prompt_version: crate::judge::JUDGE_PROMPT_VERSION.to_owned(),
             checks_digest: judge_checks_digest(spec),
-            checks: spec.scenarios.iter().map(|s| s.assertions.len()).sum(),
+            checks: spec
+                .scenarios
+                .iter()
+                .map(|s| s.assertions.len() + s.frozen_grading.as_ref().map_or(0, FrozenGrading::check_count))
+                .sum(),
         },
         arms,
     }
@@ -216,6 +222,14 @@ mod tests {
         let stamp = stamp_run(&spec, "simulated-judge", &observed);
         assert_eq!((stamp.arms[0].model.as_str(), stamp.arms[0].resolved_models.as_slice()), ("mock", ["mock-2026".to_owned()].as_slice()));
         assert_eq!((stamp.arms[1].model.as_str(), stamp.arms[1].resolved_models.len()), ("forced", 0));
+        spec.llm = crate::spec::LlmSpec::Google {
+            base_url: String::new(),
+            api_key_env: String::new(),
+            model_override: Some("gemini-fallback".into()),
+        };
+        spec.variants[0].mutation.model_override = Some("gemini-named".into());
+        let sent = stamp_run(&spec, "simulated-judge", &observed);
+        assert_eq!((sent.arms[0].model.as_str(), sent.arms[1].model.as_str()), ("gemini-named", "gemini-fallback"));
         let json = serde_json::to_value(&stamp).expect("stamp serializes");
         assert!(json["arms"][1].get("resolved_models").is_none());
     }

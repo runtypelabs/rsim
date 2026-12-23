@@ -448,7 +448,7 @@ impl LlmBackend {
                 Ok(LlmResponse { body: openai_body, ..anth_resp })
             }
             LlmSpec::Google { base_url, api_key_env, model_override } => {
-                let mut patched = compatible_chat_body(body, "gemini", model_override.as_deref());
+                let mut patched = compatible_chat_body(body, GOOGLE_MODEL_PREFIX, model_override.as_deref());
                 for msg in patched.get_mut("messages").and_then(|v| v.as_array_mut()).into_iter().flatten() {
                     for tc in msg.get_mut("tool_calls").and_then(|v| v.as_array_mut()).into_iter().flatten() {
                         if tc.pointer("/extra_content/google/thought_signature").is_none() && tc.is_object() {
@@ -463,7 +463,7 @@ impl LlmBackend {
                 let acct = self.resolve_key(account_id_env, &["CF_ACCOUNT_ID", "CLOUDFLARE_ACCOUNT_ID"])?;
                 let tok = self.resolve_key(api_token_env, &["CLOUDFLARE_API_TOKEN", "CF_AI_GATEWAY_TOKEN"])?;
                 let base_url = format!("https://api.cloudflare.com/client/v4/accounts/{acct}/ai/v1");
-                let patched = compatible_chat_body(body, "@cf/", model_override.as_deref());
+                let patched = compatible_chat_body(body, CLOUDFLARE_MODEL_PREFIX, model_override.as_deref());
                 self.forward_openai_with_key(&patched, &base_url, (&tok, "cloudflare_ai"), ready).await
             }
         }
@@ -859,6 +859,21 @@ async fn read_reply(
         }
     }
     Ok(reply.finish())
+}
+
+const GOOGLE_MODEL_PREFIX: &str = "gemini";
+const CLOUDFLARE_MODEL_PREFIX: &str = "@cf/";
+
+pub(crate) fn sent_model(llm: &LlmSpec, model: &str) -> String {
+    let (prefix, fallback) = match llm {
+        LlmSpec::Google { model_override, .. } => (GOOGLE_MODEL_PREFIX, model_override),
+        LlmSpec::CloudflareAi { model_override, .. } => (CLOUDFLARE_MODEL_PREFIX, model_override),
+        _ => return model.to_owned(),
+    };
+    match fallback {
+        Some(fallback) if !model.starts_with(prefix) => fallback.clone(),
+        _ => model.to_owned(),
+    }
 }
 
 fn compatible_chat_body(body: &JsonValue, model_prefix: &str, model_override: Option<&str>) -> JsonValue {
