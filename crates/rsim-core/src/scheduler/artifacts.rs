@@ -1,9 +1,7 @@
 use crate::evidence::failed_critical;
 use crate::grader::GradeStatus;
 use crate::pack::{EpisodeRecord, SimPack};
-use crate::spec::RunSpec;
 use anyhow::{Context, Result};
-use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -16,28 +14,11 @@ pub(super) struct EpisodeLog {
     written: u64,
     saved: usize,
     sample_failure: Option<String>,
-    shared_pack_names: HashSet<String>,
-}
-
-// INVARIANT: the comparison ignores case, as the default file systems of macOS and Windows do.
-fn cell_stem(variant: &str, scenario: &str) -> String {
-    format!("{variant}_{scenario}").to_lowercase()
-}
-
-fn shared_pack_names(spec: &RunSpec) -> HashSet<String> {
-    let mut uses: HashMap<String, usize> = HashMap::new();
-    for variant in &spec.variants {
-        for scenario in &spec.scenarios {
-            *uses.entry(cell_stem(&variant.id, &scenario.id)).or_default() += 1;
-        }
-    }
-    uses.into_iter().filter(|(_, count)| *count > 1).map(|(stem, _)| stem).collect()
 }
 
 impl EpisodeLog {
-    pub(super) fn new(run_dir: &Path, run_id: &str, spec: &RunSpec) -> Self {
+    pub(super) fn new(run_dir: &Path, run_id: &str) -> Self {
         Self {
-            shared_pack_names: shared_pack_names(spec),
             run_dir: run_dir.to_path_buf(),
             partial: run_dir.join(format!("episodes.{run_id}.partial.jsonl")),
             staged_packs: run_dir.join(format!("packs.{run_id}.partial")),
@@ -72,8 +53,10 @@ impl EpisodeLog {
 
     pub(super) fn save_pack(&mut self, pack: &SimPack) -> Result<()> {
         let episode = &pack.episode;
-        let shared = self.shared_pack_names.contains(&cell_stem(&episode.variant_id, &episode.scenario_id));
-        let name = if shared { episode.episode_simpack_name() } else { episode.simpack_name() };
+        let cell = episode.simpack_name();
+        // INVARIANT: only the file system knows which names it treats as equal, by case or by Unicode form.
+        let taken = self.staged_packs.join(&cell).is_file();
+        let name = if taken { episode.episode_simpack_name() } else { cell };
         pack.save(&self.staged_packs.join(&name))?;
         let failed = episode.error.is_some()
             || episode.grade.status == GradeStatus::ScoringFailed

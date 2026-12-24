@@ -797,8 +797,11 @@ async fn mcp_rpc(
     if let Some(place) = place {
         post = post.header(TOOL_ORDER_HEADER, place.to_string());
     }
-    let response = post.send().await;
-    Ok(response.with_context(|| format!("MCP {method} failed"))?.json().await?)
+    let response = post.send().await.with_context(|| format!("MCP {method} failed"))?;
+    if response.status() == reqwest::StatusCode::GATEWAY_TIMEOUT {
+        return Err(anyhow!("MCP {method} failed: an earlier tool call of the same message never arrived"));
+    }
+    Ok(response.json().await?)
 }
 
 async fn execute_single_mcp_call(

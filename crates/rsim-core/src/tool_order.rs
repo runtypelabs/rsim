@@ -9,7 +9,7 @@ use tokio::sync::Notify;
 
 pub(crate) const TOOL_ORDER_HEADER: &str = "x-rsim-tool-order";
 
-const MISSING_CALL_LIMIT: Duration = Duration::from_secs(1);
+const MISSING_CALL_LIMIT: Duration = Duration::from_secs(30);
 
 static NEXT_BATCH: AtomicU64 = AtomicU64::new(1);
 
@@ -45,6 +45,7 @@ impl FromStr for Place {
 struct Batch {
     id: u64,
     next: usize,
+    failed: bool,
     arrived: HashSet<usize>,
     finished: HashSet<usize>,
 }
@@ -61,7 +62,11 @@ pub(crate) struct ToolTurn<'a> {
 }
 
 impl ToolOrder {
-    pub(crate) async fn wait(&self, place: Place) -> ToolTurn<'_> {
+    pub(crate) async fn wait(&self, place: Place) -> Option<ToolTurn<'_>> {
+        self.wait_up_to(place, MISSING_CALL_LIMIT).await
+    }
+
+    async fn wait_up_to(&self, place: Place, limit: Duration) -> Option<ToolTurn<'_>> {
         // INVARIANT: the turn exists before the first await, so a dropped request still lets later calls go on.
         let turn = ToolTurn { order: self, place };
         {
@@ -76,27 +81,34 @@ impl ToolOrder {
             let changed = self.changed.notified();
             let next_arrived = {
                 let batch = self.batch.locked();
-                if batch.id != place.batch || place.index <= batch.next {
-                    return turn;
+                if batch.failed || batch.id != place.batch {
+                    return None;
+                }
+                if place.index <= batch.next {
+                    return Some(turn);
                 }
                 batch.arrived.contains(&batch.next)
             };
             if next_arrived {
                 changed.await;
-            } else if tokio::time::timeout(MISSING_CALL_LIMIT, changed).await.is_err() {
-                self.finish(place.batch, None);
+            } else if tokio::time::timeout(limit, changed).await.is_err() {
+                self.give_up(place.batch);
             }
         }
     }
 
-    fn finish(&self, id: u64, index: Option<usize>) {
+    // INVARIANT: running later calls without the missing one would change the world in another order.
+    fn give_up(&self, id: u64) {
+        let mut batch = self.batch.locked();
+        batch.failed |= batch.id == id && !batch.arrived.contains(&batch.next);
+        drop(batch);
+        self.changed.notify_waiters();
+    }
+
+    fn finish(&self, id: u64, index: usize) {
         let mut batch = self.batch.locked();
         if batch.id == id {
-            match index {
-                Some(index) => drop(batch.finished.insert(index)),
-                None if !batch.arrived.contains(&batch.next) => batch.next += 1,
-                None => {}
-            }
+            batch.finished.insert(index);
             while batch.finished.contains(&batch.next) {
                 batch.next += 1;
             }
@@ -108,7 +120,7 @@ impl ToolOrder {
 
 impl Drop for ToolTurn<'_> {
     fn drop(&mut self) {
-        self.order.finish(self.place.batch, Some(self.place.index));
+        self.order.finish(self.place.batch, self.place.index);
     }
 }
 
@@ -126,7 +138,7 @@ mod tests {
             .map(|&index| {
                 let (order, log, place) = (Arc::clone(&order), Arc::clone(&log), places[index]);
                 tokio::spawn(async move {
-                    let turn = order.wait(place).await;
+                    let turn = order.wait(place).await.unwrap();
                     tokio::time::sleep(Duration::from_millis(8 - index as u64)).await;
                     log.locked().push(index);
                     drop(turn);
@@ -146,18 +158,23 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_call_that_never_arrives_does_not_hold_the_others_for_long() {
-        let started = std::time::Instant::now();
-        assert_eq!(run(&[3, 1]).await, [1, 3]);
-        assert!(started.elapsed() < MISSING_CALL_LIMIT * 4);
+    async fn a_missing_call_fails_the_later_ones_and_cannot_run_late() {
+        let order = ToolOrder::default();
+        let places: Vec<Place> = Place::batch(true).take(4).collect();
+        drop(order.wait(places[0]).await.unwrap());
+        let limit = Duration::from_millis(50);
+        let (second, third) = tokio::join!(order.wait_up_to(places[2], limit), order.wait_up_to(places[3], limit));
+        assert!(second.is_none() && third.is_none());
+        assert!(order.wait(places[1]).await.is_none());
+        assert!(order.wait(Place::batch(true).next().unwrap()).await.is_some());
     }
 
     #[tokio::test]
     async fn a_dropped_call_lets_the_next_one_run() {
         let order = ToolOrder::default();
         let places: Vec<Place> = Place::batch(true).take(2).collect();
-        drop(order.wait(places[0]).await);
-        tokio::time::timeout(Duration::from_millis(500), order.wait(places[1])).await.unwrap();
+        drop(order.wait(places[0]).await.unwrap());
+        tokio::time::timeout(Duration::from_millis(500), order.wait(places[1])).await.unwrap().unwrap();
     }
 
     #[test]

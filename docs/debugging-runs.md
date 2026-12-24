@@ -4,7 +4,7 @@ Every `rsim run` writes a self-contained output directory (`.rsim-out/` by defau
 
 - `report.json` — summary pass rates, confidence intervals, run metrics, and sample-size estimates.
 - `episodes.jsonl` — one JSON record per episode with tool calls, turns, checks, final database tables, and cost.
-- `packs/<variant>_<scenario>_t<trial>.simpack.json` — per-episode replay recordings with a SQLite snapshot after every turn (`--no-simpacks` disables them). When two variant and scenario pairs would share a name, such as `a_b` with `c` and `a` with `b_c`, their files are named `<episode_id>.simpack.json` instead.
+- `packs/<variant>_<scenario>_t<trial>.simpack.json` — per-episode replay recordings with a SQLite snapshot after every turn (`--no-simpacks` disables them). When two variant and scenario pairs would share a name, such as `a_b` with `c` and `a` with `b_c`, the first one saved keeps it and the other file is named `<episode_id>.simpack.json`.
 - `report.html` — single-file static report with no `<script>` tags (`--no-html` disables it).
 
 ## Fork a failed episode from turn `k`

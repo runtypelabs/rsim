@@ -1275,7 +1275,15 @@ async fn dispatch_mcp(
             let args = req.or("/params/arguments", json!({}));
             let place = headers.get(crate::tool_order::TOOL_ORDER_HEADER).and_then(|v| v.to_str().ok()).and_then(|v| v.parse().ok());
             let turn = match place {
-                Some(place) => Some(ep.tool_order.wait(place).await),
+                Some(place) => match ep.tool_order.wait(place).await {
+                    Some(turn) => Some(turn),
+                    None => {
+                        return (
+                            StatusCode::GATEWAY_TIMEOUT,
+                            Json(json!({"error": "an earlier tool call of the same message is missing"})),
+                        );
+                    }
+                },
                 None => None,
             };
             let started = if turn.is_some() { Instant::now() } else { arrival };

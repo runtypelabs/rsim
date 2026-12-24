@@ -662,7 +662,7 @@ pub async fn execute_run_observed(
     let retain = write_artifacts || delivery == RunDelivery::Records;
     let lean = write_artifacts && observer.as_ref().is_none_or(|o| o.delivery != RunDelivery::Records);
     let mut summary = Summary::new(spec, planned_episodes, carried, retain, lean, bounded);
-    let mut episode_log = write_artifacts.then(|| artifacts::EpisodeLog::new(&run_dir, &run_id, spec));
+    let mut episode_log = write_artifacts.then(|| artifacts::EpisodeLog::new(&run_dir, &run_id));
     let save_episode = |log: &mut artifacts::EpisodeLog, episode: EpisodeRecord| -> Result<EpisodeRecord> {
         log.append(&episode)?;
         if !opts.save_simpacks {

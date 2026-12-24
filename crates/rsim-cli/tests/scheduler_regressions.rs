@@ -659,18 +659,21 @@ async fn freed_slots_start_later_trials_while_an_earlier_episode_is_blocked() {
 
 #[test]
 fn cells_that_share_a_pack_name_each_keep_their_pack() {
-    let mut f = Fixture::new();
-    f.1["variants"][0]["id"] = json!("a_b");
-    f.1["variants"][1]["id"] = json!("a");
-    let mut other = f.1["scenarios"][0].clone();
-    f.1["scenarios"][0]["id"] = json!("c");
-    other["id"] = json!("b_c");
-    f.1["scenarios"].as_array_mut().unwrap().push(other);
-    assert_eq!(f.report()["completed_episodes"], 4);
-    assert_eq!(f.episodes().len(), 4);
-    assert_eq!(fs::read_dir(f.0.join("out/packs")).unwrap().count(), 4);
-    assert!(f.0.join("out/packs/a_b_b_c_t0.simpack.json").is_file(), "an unambiguous cell keeps its documented name");
-    assert_eq!(f.rebuild_html().matches("Replay this conversation").count(), 4);
+    for (variants, scenarios) in [(["a_b", "a"], ["c", "b_c"]), (["v", "V"], ["s", "S"]), (["v", "w"], ["\u{e9}", "e\u{301}"])] {
+        let mut f = Fixture::new();
+        let scenario = f.1["scenarios"][0].clone();
+        f.1["scenarios"] = json!([scenario, scenario]);
+        for i in 0..2 {
+            f.1["variants"][i]["id"] = json!(variants[i]);
+            f.1["scenarios"][i]["id"] = json!(scenarios[i]);
+        }
+        assert_eq!(f.report()["completed_episodes"], 4);
+        assert_eq!(f.episodes().len(), 4);
+        assert_eq!(fs::read_dir(f.0.join("out/packs")).unwrap().count(), 4, "{variants:?} {scenarios:?}");
+        let cell = format!("out/packs/{}_{}_t0.simpack.json", variants[0], scenarios[1]);
+        assert!(f.0.join(cell).is_file(), "the first of a shared name and every other cell keep the documented name");
+        assert_eq!(f.rebuild_html().matches("Replay this conversation").count(), 4);
+    }
 }
 
 #[test]
