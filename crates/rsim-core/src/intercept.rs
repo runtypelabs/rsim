@@ -18,7 +18,7 @@ use crate::wire::{
 use crate::world::WorldInstance;
 use anyhow::{Context, Result};
 use axum::body::Body;
-use axum::extract::{Path as AxumPath, State};
+use axum::extract::{DefaultBodyLimit, Path as AxumPath, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
@@ -187,6 +187,7 @@ pub struct EpisodeIntercept {
     /// Signatures of wire-observed tool exchanges already recorded on `tool_calls`.
     seen_wire_exchanges: Mutex<HashSet<String>>,
     response_tools: Mutex<Vec<ResponseTool>>,
+    tool_order: crate::tool_order::ToolOrder,
     /// True after the first simulated dispatch (MCP or direct invocation).
     pub saw_mcp_call: AtomicBool,
 }
@@ -249,6 +250,7 @@ impl EpisodeIntercept {
             override_error: Mutex::new(None),
             seen_wire_exchanges: Mutex::new(HashSet::new()),
             response_tools: Mutex::new(Vec::new()),
+            tool_order: crate::tool_order::ToolOrder::default(),
             saw_mcp_call: AtomicBool::new(false),
         }
     }
@@ -536,6 +538,7 @@ impl InterceptPlane {
             .await
             .context("cannot start rsim: simulation requires permission to listen on localhost, even with a mock model")?;
         let addr = listener.local_addr()?;
+        let listener = crate::accept::AcceptThread::start(listener)?;
         let (tx, rx) = tokio::sync::oneshot::channel::<()>();
 
         let plane = Self { addr, ..Self::detached(llm, decision) };
@@ -566,6 +569,7 @@ impl InterceptPlane {
             .route("/tools/invoke", post(handle_invoke))
             .route("/mcp", post(mcp))
             .route("/v/{variant_id}/mcp", post(variant_mcp))
+            .layer(DefaultBodyLimit::disable())
             .with_state(plane.clone());
 
         tokio::spawn(async move {
@@ -1269,7 +1273,22 @@ async fn dispatch_mcp(
         "tools/call" => {
             let name = req.text("/params/name").unwrap_or("");
             let args = req.or("/params/arguments", json!({}));
-            let reply = dispatch_tool(&plane, &ep, name, args, arrival).await;
+            let place = headers.get(crate::tool_order::TOOL_ORDER_HEADER).and_then(|v| v.to_str().ok()).and_then(|v| v.parse().ok());
+            let turn = match place {
+                Some(place) => match ep.tool_order.wait(place).await {
+                    Some(turn) => Some(turn),
+                    None => {
+                        return (
+                            StatusCode::GATEWAY_TIMEOUT,
+                            Json(json!({"error": "an earlier tool call of the same message is missing"})),
+                        );
+                    }
+                },
+                None => None,
+            };
+            let started = if turn.is_some() { Instant::now() } else { arrival };
+            let reply = dispatch_tool(&plane, &ep, name, args, started).await;
+            drop(turn);
             (
                 StatusCode::OK,
                 Json(json!({
@@ -1521,6 +1540,16 @@ mod planted_injection_tests {
         })
         .await
         .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_model_request_over_two_megabytes_is_served() {
+        let (plane, ep) = episode(json!([]), None).await;
+        let body = json!({"model": "mock", "messages": [{"role": "user", "content": "x".repeat(3_000_000)}]});
+        let url = format!("{}/chat/completions", plane.openai_base_url());
+        let reply = reqwest::Client::new().post(url).bearer_auth(&ep.token).json(&body).send().await.unwrap();
+        assert_eq!(reply.status(), StatusCode::OK);
+        plane.shutdown();
     }
 
     async fn call(plane: &InterceptPlane, tool: &str) -> (bool, JsonValue) {

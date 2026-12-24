@@ -1192,7 +1192,7 @@ fn render_conversation(h: &mut String, ctx: &Ctx<'_>, ep: &EpisodeRecord) {
     }
     let _ = write!(h, "<div class=\"conv-foot\"><p class=\"faint\">{}</p>", esc(&facts.join(", ")));
     if let Some(dir) = ctx.report.run_dir.as_deref()
-        && let pack = Path::new(dir).join("packs").join(ep.simpack_name())
+        && let pack = ep.simpack_path(&Path::new(dir).join("packs"))
         && SimPack::load(&pack).is_ok_and(|saved| saved.episode.run_id == ctx.report.run_id && saved.episode.episode_id == ep.episode_id)
     {
         let _ = write!(

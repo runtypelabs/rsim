@@ -1,7 +1,7 @@
 use crate::spec::{ToolMode, ToolSpec, WorldSpec};
 use anyhow::{Context, Result, anyhow};
 use rusqlite::types::{ToSql, Value as SqlValue, ValueRef};
-use rusqlite::{Connection, MAIN_DB};
+use rusqlite::{Connection, MAIN_DB, Statement};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as JsonValue, json};
 use std::collections::HashMap;
@@ -175,19 +175,13 @@ impl WorldInstance {
         let param_refs: Vec<(&str, &dyn ToSql)> = owned_params.iter().map(|(k, v)| -> (&str, &dyn ToSql) { (k.as_str(), v) }).collect();
 
         if matches!(spec.mode, ToolMode::Execute(_)) {
-            match conn.execute(&sql_tool.sql, param_refs.as_slice()) {
-                Ok(changed) => ToolExecResult::done(start, json!({"ok": true, "rows_affected": changed}), changed),
+            match execute_sql(&conn, &sql_tool.sql, param_refs.as_slice()) {
+                Ok((output, changed)) => ToolExecResult::done(start, output, changed),
                 Err(e) => ToolExecResult::failed(start, format!("tool execute error: {e}")),
             }
         } else {
             let res = (|| -> Result<JsonValue> {
-                let mut stmt = conn.prepare(&sql_tool.sql)?;
-                let col_names: Vec<String> = stmt.column_names().map(str::to_string).collect();
-                let mut rows = stmt.query(param_refs.as_slice())?;
-                let mut out = Vec::new();
-                while let Some(row) = rows.next()? {
-                    out.push(row_object(&col_names, row)?);
-                }
+                let out = all_rows(&mut conn.prepare(&sql_tool.sql)?, param_refs.as_slice())?;
                 if matches!(spec.mode, ToolMode::QueryOne(_)) {
                     Ok(out.into_iter().next().unwrap_or(JsonValue::Null))
                 } else {
@@ -227,17 +221,34 @@ impl WorldInstance {
 
         let mut dump = Map::new();
         for table in table_names {
-            let mut q = conn.prepare(&format!("SELECT * FROM \"{table}\""))?;
-            let cols: Vec<String> = q.column_names().map(str::to_string).collect();
-            let mut rows = q.query([])?;
-            let mut arr = Vec::new();
-            while let Some(row) = rows.next()? {
-                arr.push(row_object(&cols, row)?);
-            }
-            dump.insert(table, JsonValue::Array(arr));
+            let sql = format!("SELECT * FROM \"{}\"", table.replace('"', "\"\""));
+            let rows = all_rows(&mut conn.prepare(&sql)?, &[])?;
+            dump.insert(table, JsonValue::Array(rows));
         }
         Ok(dump)
     }
+}
+
+fn all_rows(stmt: &mut Statement<'_>, params: &[(&str, &dyn ToSql)]) -> rusqlite::Result<Vec<JsonValue>> {
+    let columns: Vec<String> = stmt.column_names().map(str::to_string).collect();
+    let mut rows = stmt.query(params)?;
+    let mut out = Vec::new();
+    while let Some(row) = rows.next()? {
+        out.push(row_object(&columns, row)?);
+    }
+    Ok(out)
+}
+
+fn execute_sql(conn: &Connection, sql: &str, params: &[(&str, &dyn ToSql)]) -> rusqlite::Result<(JsonValue, usize)> {
+    let mut stmt = conn.prepare(sql)?;
+    // INVARIANT: `Statement::execute` rejects a RETURNING clause only after the write, so its rows are read instead.
+    if stmt.column_count() > 0 && !stmt.readonly() {
+        let rows = all_rows(&mut stmt, params)?;
+        let changed = usize::try_from(conn.changes()).unwrap_or(usize::MAX);
+        return Ok((json!({"ok": true, "rows_affected": changed, "rows": rows}), changed));
+    }
+    let changed = stmt.execute(params)?;
+    Ok((json!({"ok": true, "rows_affected": changed}), changed))
 }
 
 fn row_object(columns: &[String], row: &rusqlite::Row<'_>) -> rusqlite::Result<JsonValue> {
@@ -273,5 +284,45 @@ fn sql_ref_to_json(v: ValueRef<'_>) -> JsonValue {
         ValueRef::Real(f) => JsonValue::from(f),
         ValueRef::Text(bytes) => JsonValue::String(String::from_utf8_lossy(bytes).to_string()),
         ValueRef::Blob(bytes) => JsonValue::String(hex::encode(bytes)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn world(schema: &str, tools: JsonValue) -> WorldInstance {
+        let spec: WorldSpec = serde_json::from_value(json!({"schema_sql": schema, "tools": tools})).unwrap();
+        WorldTemplate::compile(&spec).unwrap().fork().unwrap()
+    }
+
+    #[test]
+    fn a_write_with_a_returning_clause_succeeds_once_and_answers_with_its_rows() {
+        let tool = |name: &str, sql: &str| json!({"name": name, "description": name, "mode": "execute", "sql": sql, "params": []});
+        let world = world(
+            "CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT);",
+            json!([
+                tool("add", "INSERT INTO t (a) VALUES ('x'), ('y') RETURNING id"),
+                tool("plain", "UPDATE t SET a = 'z'"),
+                tool("read", "SELECT * FROM t"),
+            ]),
+        );
+        let added = world.call_tool("add", &json!({}));
+        assert!(added.ok, "{:?}", added.error);
+        assert_eq!(added.output, json!({"ok": true, "rows_affected": 2, "rows": [{"id": 1}, {"id": 2}]}));
+        assert_eq!(world.dump_tables().unwrap()["t"].as_array().unwrap().len(), 2);
+        assert_eq!(world.call_tool("plain", &json!({})).output, json!({"ok": true, "rows_affected": 2}));
+        assert!(!world.call_tool("read", &json!({})).ok);
+    }
+
+    #[test]
+    fn a_table_name_with_a_quote_does_not_break_the_dump() {
+        let world = world("CREATE TABLE \"a\"\"b\" (x); INSERT INTO \"a\"\"b\" VALUES (1); CREATE TABLE plain (y);", json!([]));
+        assert_eq!(JsonValue::Object(world.dump_tables().unwrap()), json!({"a\"b": [{"x": 1}], "plain": []}));
+    }
+
+    #[test]
+    fn long_decimal_numbers_keep_their_last_digit() {
+        assert_eq!(serde_json::from_str::<f64>("92.00864349327219").unwrap().to_bits(), 92.00864349327219_f64.to_bits());
     }
 }

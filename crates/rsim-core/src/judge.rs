@@ -245,6 +245,7 @@ impl JudgeEngine {
         episode: Option<crate::budget::Limit<'_>>,
     ) -> Result<JudgeVerdict, JudgeFailure> {
         let RubricCase { rubric_id, criterion, min_score, messages, tool_calls, world_tables } = case;
+        let judged_calls = judged_tool_calls(tool_calls);
         let backend = self.dedicated_llm.as_ref().or(fallback_llm);
         let live = backend.filter(|b| b.is_live());
         if live.is_none() && !self.config.allow_offline_heuristic {
@@ -260,7 +261,7 @@ impl JudgeEngine {
                     rubric_id,
                     criterion,
                     messages,
-                    tool_calls,
+                    &judged_calls,
                     world_tables,
                 ))
                 .await
@@ -366,7 +367,7 @@ impl JudgeEngine {
         let RubricCase { rubric_id, criterion, min_score, messages, tool_calls, world_tables } = case;
         let invalid = |e: serde_json::Error| JudgeFailure { error: JudgeError::ProviderFailed(e.to_string()), usage: None, unsent: true };
         let transcript = serde_json::to_string(messages).map_err(invalid)?;
-        let tools_json = serde_json::to_string(tool_calls).map_err(invalid)?;
+        let tools_json = serde_json::to_string(&judged_tool_calls(tool_calls)).map_err(invalid)?;
         let world_json = serde_json::to_string(world_tables).map_err(invalid)?;
 
         let prompt = format!(
@@ -531,6 +532,16 @@ fn validate_judge_object(parsed: &JsonValue) -> Result<(f64, String), JudgeError
     Ok((score, reasoning))
 }
 
+fn judged_tool_calls(tool_calls: &[RecordedToolCall]) -> Vec<JsonValue> {
+    // INVARIANT: a verdict depends on what happened; measured time would make every repeated conversation look new.
+    let without_timing = |call: &RecordedToolCall| {
+        let mut call = serde_json::to_value(call).unwrap_or_default();
+        call.as_object_mut().map(|fields| fields.remove("exec_us"));
+        call
+    };
+    tool_calls.iter().map(without_timing).collect()
+}
+
 #[expect(clippy::too_many_arguments, reason = "every argument is a distinct input; grouping them into a struct is its own refactor")]
 pub fn compute_judge_key(
     rubric_id: &str,
@@ -543,7 +554,7 @@ pub fn compute_judge_key(
     system_prompt: &str,
 ) -> String {
     let messages = serde_json::to_string(messages).unwrap_or_default();
-    let tool_calls = serde_json::to_string(tool_calls).unwrap_or_default();
+    let tool_calls = serde_json::to_string(&judged_tool_calls(tool_calls)).unwrap_or_default();
     let world_tables = serde_json::to_string(world_tables).unwrap_or_default();
     // The key digests these fields joined by `|`; reordering them would orphan every verdict already on disk.
     let fields: [&str; 8] = [judge_model, judge_prompt_version, system_prompt, rubric_id, criterion, &messages, &tool_calls, &world_tables];
@@ -704,6 +715,22 @@ mod tests {
         assert_ne!(k1, k2);
         assert_ne!(k1, k3);
         assert_ne!(k1, k4);
+    }
+
+    #[tokio::test]
+    async fn the_measured_time_of_a_tool_call_does_not_change_the_verdict_key() {
+        let call = |exec_us, output: &str| RecordedToolCall { tool: "lookup".into(), exec_us, output: json!(output), ..Default::default() };
+        assert_eq!(judged_tool_calls(&[call(39, "a")]), judged_tool_calls(&[call(71, "a")]));
+        assert!(!judged_tool_calls(&[call(39, "a")])[0].to_string().contains("exec_us"));
+
+        let dir = tempfile::tempdir().unwrap();
+        let config = JudgeConfig { allow_offline_heuristic: true, ..Default::default() };
+        let judge = JudgeEngine::open_with_config(dir.path(), config, None);
+        let tables = serde_json::Map::new();
+        for (exec_us, output, hit) in [(39, "a", false), (71, "a", true), (71, "b", false)] {
+            let verdict = judge.evaluate_rubric("r", "c", 0.5, &[], &[call(exec_us, output)], &tables, None, true).await.unwrap();
+            assert_eq!(verdict.cache_hit, hit, "{exec_us} {output}");
+        }
     }
 
     #[tokio::test]

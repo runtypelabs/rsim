@@ -13,6 +13,7 @@ macro_rules! debug_fields {
     };
 }
 
+mod accept;
 mod budget;
 pub mod cache;
 pub mod calibration;
@@ -58,6 +59,7 @@ pub mod stats;
 pub mod step_replay;
 mod sync;
 pub mod target;
+mod tool_order;
 pub mod trace_replay;
 pub mod warm;
 pub mod wire;

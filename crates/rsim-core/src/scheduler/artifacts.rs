@@ -53,7 +53,10 @@ impl EpisodeLog {
 
     pub(super) fn save_pack(&mut self, pack: &SimPack) -> Result<()> {
         let episode = &pack.episode;
-        let name = episode.simpack_name();
+        let cell = episode.simpack_name();
+        // INVARIANT: only the file system knows which names it treats as equal, by case or by Unicode form.
+        let taken = self.staged_packs.join(&cell).is_file();
+        let name = if taken { episode.episode_simpack_name() } else { cell };
         pack.save(&self.staged_packs.join(&name))?;
         let failed = episode.error.is_some()
             || episode.grade.status == GradeStatus::ScoringFailed
