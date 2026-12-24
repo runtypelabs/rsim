@@ -311,6 +311,11 @@ pub fn prepare_spec(spec: &mut RunSpec, spec_dir: Option<&Path>) -> Result<usize
     Ok(unused_scenarios)
 }
 
+#[must_use]
+pub fn grid_size(spec: &RunSpec) -> Option<usize> {
+    spec.trials.checked_mul(spec.scenarios.len())?.checked_mul(spec.variants.len())
+}
+
 fn validate_ids<'a>(kind: &str, ids: impl Iterator<Item = &'a str>) -> Result<()> {
     let mut seen = HashSet::new();
     for id in ids {
@@ -597,10 +602,14 @@ pub async fn execute_run_observed(
     let cache_keys = selection.is_none().then(|| crate::plan::CacheKeys::new(spec, judge.config(), search_only));
     let carried_keys: HashSet<_> =
         carried.iter().map(|ep| (ep.row.variant_id.as_str(), ep.row.scenario_id.as_str(), ep.row.trial)).collect();
-    let mut plan: Vec<PlannedEpisode> =
-        Vec::with_capacity(selection.as_ref().map_or_else(|| spec.trials * spec.scenarios.len() * spec.variants.len(), BTreeMap::len));
+    let scheduled = match &selection {
+        Some(cells) => cells.len(),
+        None => grid_size(spec).context("too many episodes")?,
+    };
+    let mut plan: Vec<PlannedEpisode> = Vec::new();
+    plan.try_reserve_exact(scheduled).with_context(|| format!("cannot plan {scheduled} episodes"))?;
     let mut plan_cell = |trial, s_idx: usize, v_idx| {
-        let (cache_key, gen_key, prefix_key) = cache_keys.as_ref().map_or_default(|keys| {
+        let (cache_key, gen_key, prefix_key) = cache_keys.as_ref().filter(|_| cache.is_some()).map_or_default(|keys| {
             (keys.key(v_idx, s_idx, trial), keys.generation_key(v_idx, s_idx, trial), keys.prefix_key(v_idx, s_idx, trial))
         });
         let seed = stable_seed(&spec.scenarios[s_idx].id, trial);
@@ -611,8 +620,11 @@ pub async fn execute_run_observed(
             plan_cell(trial, s_idx, v_idx);
         }
     } else {
-        for trial in 0..spec.trials {
+        'grid: for trial in 0..spec.trials {
             for (s_idx, sc) in spec.scenarios.iter().enumerate() {
+                if cancel.is_cancelled() {
+                    break 'grid;
+                }
                 for (v_idx, var) in spec.variants.iter().enumerate() {
                     if !carried_keys.contains(&(var.id.as_str(), sc.id.as_str(), trial)) {
                         plan_cell(trial, s_idx, v_idx);
@@ -641,7 +653,7 @@ pub async fn execute_run_observed(
     for item in &plan {
         last_planned[item.variant_idx] = Some(item.trial);
     }
-    let planned_episodes = plan.len() + carried.len();
+    let planned_episodes = if cancel.is_cancelled() { scheduled.max(plan.len() + carried.len()) } else { plan.len() + carried.len() };
     let run_spend_microusd = Arc::new(AtomicU64::new(0));
     let run_budget_microusd = budget_microusd(spec.budget_usd);
     let episode_budget_microusd = budget_microusd(spec.episode_budget_usd);
@@ -650,7 +662,7 @@ pub async fn execute_run_observed(
     let retain = write_artifacts || delivery == RunDelivery::Records;
     let lean = write_artifacts && observer.as_ref().is_none_or(|o| o.delivery != RunDelivery::Records);
     let mut summary = Summary::new(spec, planned_episodes, carried, retain, lean, bounded);
-    let mut episode_log = write_artifacts.then(|| artifacts::EpisodeLog::new(&run_dir, &run_id));
+    let mut episode_log = write_artifacts.then(|| artifacts::EpisodeLog::new(&run_dir, &run_id, spec));
     let save_episode = |log: &mut artifacts::EpisodeLog, episode: EpisodeRecord| -> Result<EpisodeRecord> {
         log.append(&episode)?;
         if !opts.save_simpacks {
@@ -697,9 +709,19 @@ pub async fn execute_run_observed(
     let do_warm =
         episode_order.is_none() && selection.is_none() && spec.wave_cache_warming && llm.is_live() && plan.len() > spec.variants.len();
     let trial_barriers = episode_order.is_none() && crate::plan::needs_complete_trials(spec, !carried.is_empty());
-    let pre_run_forecast = cache_keys.as_ref().filter(|_| !bounded).map(|keys| {
-        crate::plan::compute_plan_forecast(spec, cache.as_deref(), Some(keys), opts.causal_prefix_reuse, do_warm, trial_barriers).1
+    let pre_run_forecast = cache_keys.as_ref().filter(|_| !bounded && !cancel.is_cancelled()).map(|keys| {
+        crate::plan::compute_plan_forecast(
+            spec,
+            cache.as_deref().zip(Some(keys)),
+            &cancel,
+            opts.causal_prefix_reuse,
+            do_warm,
+            trial_barriers,
+        )
+        .1
     });
+    // INVARIANT: a scan that a cancellation cut short saw only part of the cache.
+    let pre_run_forecast = pre_run_forecast.filter(|_| !cancel.is_cancelled());
     let world_handler_digests = Arc::new(spec.world.tool_handler_digests());
     let guards_decision_digest = cache_keys.as_ref().map_or_default(|keys| keys.guards_decision_digest().to_string());
     let mut waves: Vec<(Option<usize>, Vec<PlannedEpisode>)> = Vec::new();

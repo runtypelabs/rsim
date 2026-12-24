@@ -33,6 +33,8 @@ entry points. Neither contains simulation logic.
 5. **Interception.** The target's model and tool traffic passes through
    `intercept`, which answers tool calls from the SQLite `world`, from recorded
    exchanges in `trace_replay`, or with planted faults, and enforces `guards`.
+   `accept` takes its connections on a thread of its own, and `tool_order` runs the
+   parallel tool calls of the built-in agent in the order the model listed them.
    `mutate` rewrites requests on the wire; `wire` and `sse` hold the protocol shapes
    for OpenAI Chat, OpenAI Responses and Anthropic Messages. `llm` is the model
    client, with `rate_limit` for provider limits and `pricing` for cost.

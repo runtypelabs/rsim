@@ -407,7 +407,7 @@ impl ProxyConfig {
             openai_upstream,
             anthropic_upstream,
             session_id: format!("sess_{}", &uuid::Uuid::new_v4().simple().to_string()[..10]),
-            http: reqwest::Client::new(),
+            http: reqwest::Client::builder().redirect(crate::llm::same_origin_redirects()).build().expect("reqwest client"),
             captured_requests: Arc::new(AtomicU64::new(0)),
             extracted_exchanges: Arc::new(AtomicU64::new(0)),
             unmetered_streams: Arc::new(AtomicU64::new(0)),
@@ -421,7 +421,7 @@ impl ProxyConfig {
     #[must_use]
     pub fn total_cost_usd(&self) -> f64 {
         let map = self.spend.locked();
-        map.values().map(|s| crate::budget::usd_from_micros(s.usage.cost_microdollars)).sum()
+        crate::budget::usd_from_micros(map.values().fold(0u64, |sum, s| sum.saturating_add(s.usage.cost_microdollars)))
     }
     /// Waits up to `limit` for relayed streams to finish recording so exit summaries and output files include them.
     pub async fn wait_for_open_streams(&self, limit: Duration) {
@@ -1014,6 +1014,9 @@ async fn handle_proxy_llm(cfg: ProxyConfig, headers: HeaderMap, protocol: WirePr
     let (url, request) = upstream_request(&cfg, protocol, &headers);
     let upstream = match request.json(&body).send().await {
         Ok(upstream) => upstream,
+        Err(e) if e.is_redirect() => {
+            return capture.bad_gateway(&cfg, &format!("upstream {url} failed: {}", crate::llm::REFUSED_REDIRECT));
+        }
         Err(e) => return capture.bad_gateway(&cfg, &format!("upstream {url} failed: {e}")),
     };
     let status = StatusCode::from_u16(upstream.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
@@ -1207,6 +1210,56 @@ mod tests {
         capture.push(&vec![b' '; MAX_CAPTURE_BYTES]);
         assert!(capture.truncated);
         assert_eq!(capture.bytes.len(), MAX_CAPTURE_BYTES);
+    }
+
+    #[test]
+    fn a_proxy_without_calls_has_spent_positive_zero() {
+        assert_eq!(ProxyConfig::new(String::new(), String::new()).total_cost_usd().to_bits(), 0.0_f64.to_bits());
+    }
+
+    async fn serve(app: axum::Router) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        url
+    }
+
+    #[tokio::test]
+    async fn provider_keys_do_not_follow_a_redirect_to_another_origin() {
+        use axum::response::Redirect;
+        let seen = Arc::new(AtomicU64::new(0));
+        let count = Arc::clone(&seen);
+        let elsewhere = serve(axum::Router::new().fallback(move || {
+            count.fetch_add(1, Ordering::SeqCst);
+            async { "{}" }
+        }))
+        .await;
+        let answer = |headers: HeaderMap| async move { Json(json!({"key": headers["x-api-key"].to_str().unwrap()})) };
+        let provider = serve(
+            axum::Router::new()
+                .route("/away/v1/messages", post(move || async move { Redirect::temporary(&elsewhere) }))
+                .route("/moved/v1/messages", post(|| async { Redirect::temporary("/v1/messages") }))
+                .route("/loop/v1/messages", post(|| async { Redirect::temporary("/loop/v1/messages") }))
+                .route("/v1/messages", post(answer)),
+        )
+        .await;
+        let mut headers = HeaderMap::new();
+        headers.insert("x-api-key", HeaderValue::from_static("synthetic"));
+        for (path, status) in [("away", StatusCode::BAD_GATEWAY), ("loop", StatusCode::BAD_GATEWAY), ("moved", StatusCode::OK)] {
+            let cfg = ProxyConfig::new(String::new(), format!("{provider}/{path}"));
+            let reply = handle_proxy_llm(cfg, headers.clone(), WireProtocol::AnthropicMessages, json!({"model": "m"})).await;
+            assert_eq!(reply.status(), status, "{path}");
+            let body = axum::body::to_bytes(reply.into_body(), 10_000).await.unwrap();
+            let expected = if path == "moved" { "synthetic" } else { "another origin" };
+            assert!(String::from_utf8_lossy(&body).contains(expected), "{path}: {body:?}");
+
+            let spec = LlmSpec::Anthropic { base_url: format!("{provider}/{path}"), api_key_env: "SYNTHETIC".into() };
+            let llm = LlmBackend::with_keys(spec, [("SYNTHETIC".into(), "synthetic".into())].into());
+            let request = json!({"model": "m", "max_tokens": 1, "messages": [{"role": "user", "content": "hi"}]});
+            let direct = llm.forward(WireProtocol::AnthropicMessages, &request, 1, None).await;
+            assert_eq!(direct.is_ok(), path == "moved", "{path}");
+        }
+        assert_eq!(seen.load(Ordering::SeqCst), 0);
     }
 
     #[tokio::test]

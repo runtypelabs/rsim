@@ -46,6 +46,8 @@ mode = "query_one"              # "query_rows" | "query_one" | "execute" | "reco
 sql = "SELECT workspace_id, status, dashboards FROM workspaces WHERE workspace_id = :workspace_id"
 params = [{ name = "workspace_id", param_type = "string", required = true }]
 
+# An "execute" tool answers {"ok": true, "rows_affected": n}, plus "rows" when its SQL has a RETURNING clause.
+
 [[variants]]
 id = "baseline"                 # required
 name = "Baseline"               # required

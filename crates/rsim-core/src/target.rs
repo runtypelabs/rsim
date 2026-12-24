@@ -1,5 +1,6 @@
 use crate::json::JsonExt;
 use crate::spec::{CliIo, NativeAgentConfig, NativeClientProtocol, TargetSpec};
+use crate::tool_order::{Place, TOOL_ORDER_HEADER};
 use anyhow::{Context, Result, anyhow};
 use futures::StreamExt;
 use futures::future::join_all;
@@ -202,6 +203,17 @@ impl Worker {
         if self.stderr.is_some() { "" } else { "; set RSIM_PROCESS_STDERR=1 to see the worker's stderr on exit" }
     }
 
+    async fn exited_within(&self, limit: Duration) -> Result<Option<String>> {
+        let deadline = Instant::now() + limit;
+        loop {
+            let exited = self.exited().await?;
+            if exited.is_some() || Instant::now() >= deadline {
+                return Ok(exited);
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+
     async fn exited(&self) -> Result<Option<String>> {
         let Some(status) = try_reap(&mut *self.child.lock().await, self.pid)? else {
             return Ok(None);
@@ -219,6 +231,8 @@ impl Worker {
         Ok(Some(format!("external agent at {} exited ({status})", self.endpoint)))
     }
 }
+
+const EXIT_AFTER_DISCONNECT: Duration = Duration::from_millis(500);
 
 impl TargetRuntime {
     pub(crate) fn hosted(binding: Arc<dyn crate::hosted_turn::HostedTurnBinding>, turn_timeout: Duration) -> Arc<Self> {
@@ -413,8 +427,10 @@ impl ProcessAgentPool {
             Ok(TurnResponse::new(reply, messages, tool_rounds))
         }
         .await;
-        if result.is_err()
-            && let Some(msg) = worker.exited().await?
+        // INVARIANT: a dying worker closes its connection a moment before it can be reaped.
+        let limit = |err: &anyhow::Error| if err.is::<reqwest::Error>() { EXIT_AFTER_DISCONNECT } else { Duration::ZERO };
+        if let Err(err) = &result
+            && let Some(msg) = worker.exited_within(limit(err)).await?
         {
             return Err(anyhow!("{msg} during /turn{}", worker.stderr_hint()));
         }
@@ -762,8 +778,9 @@ pub(crate) async fn mcp_tools_call(
     rpc_id: usize,
     name: &str,
     arguments: JsonValue,
+    place: Option<Place>,
 ) -> Result<JsonValue> {
-    mcp_rpc(http, mcp_url, episode_token, rpc_id, "tools/call", json!({"name": name, "arguments": arguments})).await
+    mcp_rpc(http, mcp_url, episode_token, rpc_id, "tools/call", json!({"name": name, "arguments": arguments}), place).await
 }
 
 async fn mcp_rpc(
@@ -773,9 +790,14 @@ async fn mcp_rpc(
     rpc_id: usize,
     method: &str,
     params: JsonValue,
+    place: Option<Place>,
 ) -> Result<JsonValue> {
     let request = json!({"jsonrpc": "2.0", "id": rpc_id, "method": method, "params": params});
-    let response = http.post(mcp_url).bearer_auth(episode_token).json(&request).send().await;
+    let mut post = http.post(mcp_url).bearer_auth(episode_token).json(&request);
+    if let Some(place) = place {
+        post = post.header(TOOL_ORDER_HEADER, place.to_string());
+    }
+    let response = post.send().await;
     Ok(response.with_context(|| format!("MCP {method} failed"))?.json().await?)
 }
 
@@ -785,21 +807,21 @@ async fn execute_single_mcp_call(
     episode_token: &str,
     rpc_id: usize,
     call: &ParsedToolCall,
-    strict_tool_args: bool,
+    args: serde_json::Result<JsonValue>,
+    place: Option<Place>,
 ) -> Result<JsonValue> {
     let tool_message = |content: String| json!({"role": "tool", "tool_call_id": call.id, "content": content});
-    let args: JsonValue = match serde_json::from_str(&call.arguments_raw) {
-        Ok(v) => v,
-        Err(err) if strict_tool_args => {
+    let args = match args {
+        Ok(args) => args,
+        Err(err) => {
             let detail = format!("Malformed JSON arguments: {err}");
             return Ok(tool_message(
                 json!({"ok": false, "error": "invalid_tool_arguments", "tool": call.name, "detail": detail}).to_string(),
             ));
         }
-        Err(_) => json!({}),
     };
 
-    let mcp_resp = mcp_tools_call(http, mcp_url, episode_token, rpc_id, &call.name, args).await?;
+    let mcp_resp = mcp_tools_call(http, mcp_url, episode_token, rpc_id, &call.name, args, place).await?;
 
     let content = if let Some(rpc_err) = mcp_resp.get("error") {
         json!({"ok": false, "error": "mcp_rpc_error", "detail": rpc_err}).to_string()
@@ -863,7 +885,7 @@ async fn run_native_turn(http: &reqwest::Client, cfg: &NativeAgentConfig, req: &
     if let Some(turn) = &req.recorded_turn {
         return crate::recorded_turn::run(http, cfg, req, turn).await;
     }
-    let mcp_list = mcp_rpc(http, &req.mcp_url, &req.episode_token, 1, "tools/list", json!({})).await?;
+    let mcp_list = mcp_rpc(http, &req.mcp_url, &req.episode_token, 1, "tools/list", json!({}), None).await?;
 
     let mcp_tools: Vec<JsonValue> = mcp_list.pointer("/result/tools").and_then(|v| v.as_array()).cloned().unwrap_or_default();
 
@@ -904,10 +926,15 @@ async fn run_native_turn(http: &reqwest::Client, cfg: &NativeAgentConfig, req: &
         messages.push(assistant_tool_calls_message((!parsed.content.is_empty()).then_some(parsed.content.as_str()), &parsed.tool_calls));
 
         tool_rounds += 1;
+        let parallel = cfg.parallel_tool_calls && parsed.tool_calls.len() > 1;
+        let mut places = Place::batch(parallel);
         let calls = parsed.tool_calls.iter().enumerate().map(|(i, call)| {
-            execute_single_mcp_call(http, &req.mcp_url, &req.episode_token, 100 + round * 100 + i, call, cfg.strict_tool_args)
+            let args = serde_json::from_str(&call.arguments_raw).or_else(|err| if cfg.strict_tool_args { Err(err) } else { Ok(json!({})) });
+            // INVARIANT: a rejected call is never sent, so it must not take a place that later calls would wait for.
+            let place = if args.is_ok() { places.next() } else { None };
+            execute_single_mcp_call(http, &req.mcp_url, &req.episode_token, 100 + round * 100 + i, call, args, place)
         });
-        messages.extend(tool_results(cfg.parallel_tool_calls && parsed.tool_calls.len() > 1, calls).await?);
+        messages.extend(tool_results(parallel, calls).await?);
     }
 
     // Unlike a recorded-request replay, this ending adds no assistant message to the transcript.
@@ -1510,6 +1537,31 @@ mod process_tests {
         assert_eq!(tail.len(), STDERR_LIMIT);
         assert!(!tail.contains("discarded"));
         assert!(tail.ends_with(" Crash  "));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_worker_that_dies_during_a_turn_is_named_even_when_it_is_reaped_late() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { while listener.accept().await.is_ok() {} });
+        let child = Command::new("sh").args(["-c", "sleep 0.1; exit 4"]).spawn().unwrap();
+        let worker = Worker { endpoint, pid: child.id(), child: Mutex::new(child), stderr: None };
+        let pool = ProcessAgentPool {
+            workers: vec![worker],
+            next_idx: AtomicUsize::new(0),
+            http: reqwest::Client::new(),
+            boot_ms: 0,
+            turn_report: false,
+        };
+        let request: TurnRequest = serde_json::from_value(json!({
+            "episode_token": "t", "scenario_id": "s", "variant_id": "v", "trial": 0, "openai_base_url": "http://localhost/v1",
+            "anthropic_base_url": "http://localhost", "mcp_url": "http://localhost/mcp", "model": "m", "system_prompt": "",
+            "messages": [], "turn_index": 0, "state": null
+        }))
+        .unwrap();
+        let error = pool.run_turn(&request).await.unwrap_err().to_string();
+        assert!(error.contains("exit status: 4") && error.contains("during /turn"), "{error}");
     }
 
     #[cfg(unix)]
