@@ -18,6 +18,13 @@ rsim run suite.toml --out-dir results --plan --json \
   | jq '{cache_matches, fresh_episodes, variants: [.variants[] | {id, cache_matches, fresh_episodes}], warnings}'
 ```
 
+### Follow a long run live and list problems as they happen
+```sh
+# One JSON object per line; the last is run_completed with the exit code and report path
+rsim run suite.toml --out-dir results --events \
+  | jq -c 'select(.event != "episode_completed" or .outcome == "failed" or .outcome == "error")'
+```
+
 ### Compare two git branches of an existing agent via MITM proxy + `rsim diff`
 ```sh
 # Spec sets [target] kind = "cli_command" or "http_endpoint"; rsim injects OPENAI_BASE_URL / ANTHROPIC_BASE_URL

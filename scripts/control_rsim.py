@@ -227,6 +227,19 @@ def journey(name, folder):
                 and abs(fork["total_equivalent_cost_usd"] - fork["prefix_cost_usd"] - child["cost_usd"]) < 1e-10,
                 "Wrong fork costs")
 
+        live = folder / "events"
+        streamed = subprocess.run([BINARY, "run", f"examples/{name}.toml", "--pricing-source", "none", "--no-cache", "--events", "--out-dir", live],
+                                  cwd=ROOT, capture_output=True, check=True)
+        (folder / "events.stdout").write_bytes(streamed.stdout)
+        events = [json.loads(line) for line in streamed.stdout.splitlines()]
+        require([e["event"] for e in events] == ["run_started", *["episode_completed"] * 4, "run_completed"]
+                and events[0]["format"] == "rsim.run-events/v1"
+                and [e["completed_episodes"] for e in events[1:5]] == [1, 2, 3, 4]
+                and events[5]["exit_code"] == 0 and events[5]["report"] == str(live / "report.json"), "Wrong live run events")
+        saved = [json.loads(line) for line in (live / "episodes.jsonl").read_text().splitlines()]
+        require({(e["episode_id"], e["outcome"] == "passed") for e in events[1:5]}
+                == {(e["episode_id"], e["grade"]["passed"]) for e in saved}, "Live events disagree with the saved episodes")
+
         calibrate_help = subprocess.run([BINARY, "calibrate", "--help"], capture_output=True, check=True)
         require(b"--suite" in calibrate_help.stdout and b"--out" in calibrate_help.stdout, "Missing statistical validation suite")
         cmd = [BINARY, "diff", folder, folder, "--json"]

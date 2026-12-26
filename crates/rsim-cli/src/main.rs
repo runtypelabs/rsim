@@ -5,6 +5,7 @@
 //! - `2`: invalid usage, spec error, or runtime error
 //! - `3`: insufficient evidence: the comparison had too little data to meet its decision or show a regression
 
+mod events;
 mod style;
 
 use anyhow::{Context, Result, anyhow};
@@ -22,7 +23,7 @@ use rsim_core::mutate::{ContextMutation, ToolSurfaceMutation};
 use rsim_core::pack::{EpisodeRecord, SimPack, fork_simpack_at_turn};
 use rsim_core::pricing::{PricingOptions, PricingSource, resolve_cli_pricing};
 use rsim_core::proxy::{ProxyConfig, start_proxy, write_trace_seeds_jsonl};
-use rsim_core::scheduler::{RunOptions, RunReport, execute_run};
+use rsim_core::scheduler::{HostedBindings, RunOptions, RunReport, execute_run, execute_run_observed, prepare_spec};
 use rsim_core::spec::{LlmSpec, RunSpec, SearchStrategy, TargetSpec};
 use rsim_core::step_replay;
 use rsim_core::target::TargetRuntime;
@@ -287,6 +288,12 @@ struct RunArgs {
     causal_prefix_reuse: bool,
     #[command(flatten)]
     artifacts: ArtifactArgs,
+    #[arg(
+        long,
+        conflicts_with_all = ["json", "plan"],
+        help = "Print one JSON object per line to stdout as the run progresses, ending with run_completed"
+    )]
+    events: bool,
     #[command(flatten)]
     output: OutputArgs,
 }
@@ -661,10 +668,10 @@ impl StepReplayArgs {
             if !json_mode {
                 eprintln!("{}: some seeds or calls could not be fully compared", Outcome::InsufficientEvidence.words());
             }
-            return Ok(outcome_exit_code(Outcome::InsufficientEvidence));
+            return Ok(outcome_exit_code(Outcome::InsufficientEvidence).into());
         }
         if let Some(ref ev) = report.evidence {
-            return Ok(outcome_exit_code(ev.outcome));
+            return Ok(outcome_exit_code(ev.outcome).into());
         }
         if let Some(vp) = report.validator_passed {
             return Ok(if vp == report.calls_compared { ExitCode::SUCCESS } else { ExitCode::from(1) });
@@ -879,6 +886,7 @@ impl RunArgs {
             no_cache,
             causal_prefix_reuse,
             artifacts: ArtifactArgs { no_simpacks, no_html },
+            events: events_mode,
             output: OutputArgs { quiet, json: json_mode },
         } = self;
         if let Some(m) = margin {
@@ -935,7 +943,15 @@ impl RunArgs {
         if plan {
             return preview_run(&mut spec, &opts, refresh, json_mode);
         }
-        let mut outcome = execute_run(&spec, &opts).await?;
+        let mut outcome = if events_mode {
+            let mut prepared = spec.clone();
+            prepare_spec(&mut prepared, opts.spec_dir.as_deref())?;
+            events::run_started(&prepared);
+            let observer = Some(events::observer());
+            execute_run_observed(&spec, &opts, None, observer, HashMap::new(), &[], HostedBindings::default()).await?
+        } else {
+            execute_run(&spec, &opts).await?
+        };
         if cancel.is_cancelled() {
             return Ok(ExitCode::from(130));
         }
@@ -955,13 +971,19 @@ impl RunArgs {
         if json_mode {
             println!("{}", serde_json::to_string_pretty(&outcome.report)?);
         } else if !quiet {
-            print_run_summary(&outcome.report);
+            if !events_mode {
+                print_run_summary(&outcome.report);
+            }
             if let Some(rec) = outcome.records.iter().find(|r| r.grade.status == GradeStatus::ScoringFailed) {
                 eprintln!("Scoring failed on {} / {}. Inspect grade.scoring_error in episodes.jsonl.", rec.variant_id, rec.scenario_id);
             }
         }
 
-        Ok(run_exit_code(&outcome.report, &outcome.records))
+        let exit_code = run_exit_code(&outcome.report, &outcome.records);
+        if events_mode {
+            events::run_completed(&outcome.report, exit_code, &out_dir);
+        }
+        Ok(exit_code.into())
     }
 }
 
@@ -1200,7 +1222,7 @@ impl DiffArgs {
         } else {
             print!("{}", style::format_diff_summary(&summary, style::Palette::stdout()));
         }
-        Ok(if summary.critical_failures.is_empty() { outcome_exit_code(summary.outcome) } else { ExitCode::from(1) })
+        Ok(if summary.critical_failures.is_empty() { outcome_exit_code(summary.outcome) } else { 1 }.into())
     }
 }
 
@@ -1409,19 +1431,19 @@ fn episode_label(record: &EpisodeRecord) -> &'static str {
     }
 }
 
-fn run_exit_code(report: &RunReport, records: &[EpisodeRecord]) -> ExitCode {
+fn run_exit_code(report: &RunReport, records: &[EpisodeRecord]) -> u8 {
     if records.is_empty() || records.iter().any(|r| r.error.is_some() || r.grade.status == GradeStatus::ScoringFailed) {
-        return ExitCode::from(2);
+        return 2;
     }
-    let success = if report.budget_exhausted { outcome_exit_code(Outcome::InsufficientEvidence) } else { ExitCode::SUCCESS };
+    let success = if report.budget_exhausted { outcome_exit_code(Outcome::InsufficientEvidence) } else { 0 };
     if report.variants.len() > 1 {
         let candidates = || report.variants.iter().filter(|v| !v.is_baseline);
         if candidates().any(|v| v.critical.is_some_and(|c| c.failed > 0)) {
-            return ExitCode::from(1);
+            return 1;
         }
         if report.decision.is_none() {
             let worse = candidates().any(|v| matches!(v.verdict.as_str(), "WORSE" | "PRUNED (WORSE)" | "REGRESSION FAIL"));
-            return if worse { ExitCode::from(1) } else { success };
+            return if worse { 1 } else { success };
         }
         let outcome = |v: &rsim_core::stats::VariantComparison| v.evidence.as_ref().map_or(Outcome::InsufficientEvidence, |e| e.outcome);
         return [Outcome::Regression, Outcome::InsufficientEvidence]
@@ -1430,17 +1452,17 @@ fn run_exit_code(report: &RunReport, records: &[EpisodeRecord]) -> ExitCode {
             .map_or(success, outcome_exit_code);
     }
     if records.iter().any(|r| failed_critical(&r.grade.assertions)) {
-        return ExitCode::from(1);
+        return 1;
     }
     let all_passed = records.iter().filter(|r| r.grade.status == GradeStatus::Graded).all(|r| r.grade.passed);
-    if all_passed { success } else { ExitCode::from(1) }
+    if all_passed { success } else { 1 }
 }
 
-fn outcome_exit_code(outcome: Outcome) -> ExitCode {
+fn outcome_exit_code(outcome: Outcome) -> u8 {
     match outcome {
-        Outcome::DecisionMet => ExitCode::SUCCESS,
-        Outcome::Regression => ExitCode::from(1),
-        Outcome::InsufficientEvidence => ExitCode::from(3),
+        Outcome::DecisionMet => 0,
+        Outcome::Regression => 1,
+        Outcome::InsufficientEvidence => 3,
     }
 }
 

@@ -23,7 +23,7 @@ The preview makes no provider calls and runs no agents or hooks. It shows eight 
 
 Expect **exit 3** from the second command, not a broken run. The mock improves from 50% to 100% on these two examples. Two cases can't establish that the candidate loses at most five percentage points on other conversations.
 
-Open `results/report.html` to inspect the comparison. For automation, append `--json` to either command. The run also saves `report.json` and one record per episode in `episodes.jsonl`. Rebuild the page with `rsim report results`.
+Open `results/report.html` to inspect the comparison. For automation, append `--json` to either command. To follow the second one live, append `--events` instead: it prints one JSON object per line as [episodes finish](https://github.com/runtypelabs/rsim/blob/main/docs/ci-and-release-decisions.md#follow-a-run-live). The run also saves `report.json` and one record per episode in `episodes.jsonl`. Rebuild the page with `rsim report results`.
 
 All bundled examples use `kind = "mock"`. The first matching rule supplies the reply or tool call. Without a match, the mock tries each available tool once. These runs test your setup, **not** a real model. They need a local loopback socket but no API keys. Any token prices or costs shown are simulated. `--pricing-source none` disables remote price lookup; it does not disable live models.
 

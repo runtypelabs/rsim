@@ -83,7 +83,7 @@ guards: 2 rule(s), valid=false, deadlock_free=false, unreachable=2, issues=2
 
 ## Query outputs with `jq`
 
-Every subcommand supports `--json` (machine-readable JSON on stdout, diagnostics on stderr), so standard Unix tools work directly on command output and `episodes.jsonl`:
+Every subcommand supports `--json` (machine-readable JSON on stdout, diagnostics on stderr), so standard Unix tools work directly on command output and `episodes.jsonl`. To see results before a run ends, use [`rsim run --events`](ci-and-release-decisions.md#follow-a-run-live):
 
 ```sh
 # List failing episodes and which checks failed
