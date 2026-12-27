@@ -275,6 +275,7 @@ impl InferenceClient {
             return Err(InferenceFailure { budget: Some(BudgetScope::Episode), usage: Some(usage) });
         }
         Ok(LlmResponse {
+            resolved_model: crate::llm::reported_model(&body),
             body,
             usage,
             latency_ms: crate::wire::duration_ms(start.elapsed()),

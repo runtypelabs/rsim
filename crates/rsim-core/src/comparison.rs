@@ -1979,6 +1979,7 @@ mod tests {
             target_cost_usd: cost,
             recorded_request_replay: None,
             first_llm_request: None,
+            resolved_models: Vec::new(),
             telemetry: None,
             tool_observation: None,
             execution_seed: None,

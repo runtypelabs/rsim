@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import pty
+import re
 import subprocess
 import sys
 import tempfile
@@ -85,6 +86,21 @@ def drive(args, folder, env=None, *, expected_exit=0):
         require(proc.returncode == expected_exit, f"{args[0]} exited {proc.returncode}, expected {expected_exit}. Inspect {err.name} and check loopback permissions.")
 
 
+def verify_stamp(report, served):
+    hexdigest = re.compile(r"[0-9a-f]{64}")
+    stamp = report.get("stamp") or {}
+    require(report.get("engine_version") and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", report.get("created_at", "")),
+            "Missing engine version or creation time")
+    require(stamp.get("schema") == "stamp/v1" and hexdigest.fullmatch(stamp["turns"]["digest"])
+            and hexdigest.fullmatch(stamp["judge"]["checks_digest"]) and stamp["judge"]["model"], "Incomplete run stamp")
+    require(sorted(arm["variant_id"] for arm in stamp["arms"]) == sorted(v["variant_id"] for v in report["variants"]),
+            "Stamp arms do not match variants")
+    for arm in stamp["arms"]:
+        require(hexdigest.fullmatch(arm["prompt_digest"]) and hexdigest.fullmatch(arm["tools_digest"])
+                and arm["model"] == "mock" and arm.get("resolved_models") == (["mock"] if served else None),
+                f"Incomplete arm stamp: {arm['variant_id']}")
+
+
 def verify(name, report, episodes):
     cases = CASES[name]
     expected = {(variant, scenario, trial) for variant, scenario in cases for trial in range(2)}
@@ -103,6 +119,7 @@ def verify(name, report, episodes):
     require(not any(report.get(key) for key in reuse) and report["episodes_per_sec"] > 0, "Expected fresh work")
     require(report["total_tool_calls"] == 2 * sum(map(len, cases.values())), "Unexpected tool count")
     verify_layers(report)
+    verify_stamp(report, served=name == "showcase")
     # Both fixtures run every conversation themselves: nothing starts from a recording.
     require(report.get("scope") == {"end_to_end": len(expected), "recorded_state": 0, "unknown": 0},
             "Offline journeys must be end-to-end evaluations")

@@ -143,6 +143,20 @@ and still fail its outcome check. The CLI suite also covers a warm cache, a
 `step-replay` records per-step upstream failures (`request_errors`, `status = "request_failed"`) so partial reports are still written to `--out` before exiting `2`, suppresses contradictory `"insufficient evidence"` output whenever exiting `2`, and treats truncated replies (`length`/`max_tokens`/`incomplete`) as `skipped` (`calls_skipped`, exit `3`).
 `diff` planning omits `AddScenarios` advice when the observed difference is already at or below the decision threshold (negative under no-margin, or `<= -margin`), and `proxy` partitions repeated trials of the same opening prompt into separate seeds while keeping auxiliary no-tools calls from overwriting a tool-using conversation's final output.
 
+## Run stamp
+
+`all` requires every saved `report.json` to carry `engine_version`, a
+`created_at` of the form `YYYY-MM-DDTHH:MM:SSZ`, and a `stamp` with
+`schema: "stamp/v1"`, 64-hex `turns.digest` and `judge.checks_digest`, a judge
+model, and one arm per variant with 64-hex `prompt_digest` and `tools_digest`,
+`model: "mock"`. Showcase arms list `resolved_models: ["mock"]`; the dispatch
+command target calls its model itself, so its arm has no `resolved_models`. For which input moves which digest, run
+`cargo nextest run -p rsim-core -E 'test(stamp::)'` and
+`cargo nextest run -p rsim -E 'test(/^report_stamp::/)'`. They also check that two
+runs of showcase write the same stamp with no prompt or tool text in it, that a
+report without the new fields still loads, and that `report.html` is the same
+with or without them.
+
 ## Gotchas
 
 `decision_met` in `evidence.outcome` is the rule's reading, not an approval:

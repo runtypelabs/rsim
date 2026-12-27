@@ -447,6 +447,7 @@ impl TranscriptRegrade {
             target_cost_usd: Some(0.0),
             recorded_request_replay: None,
             first_llm_request: None,
+            resolved_models: Vec::new(),
             telemetry: Some(EpisodeTelemetry {
                 cache_status: EpisodeCacheStatus::Regraded,
                 judge_cost_usd: usage.cost_usd,

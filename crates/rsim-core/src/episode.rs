@@ -736,6 +736,7 @@ pub(crate) async fn run_episode_with_meta(
 
     // 7. Snapshot final state, grade (fail-closed on non-observability), and build EpisodeRecord
     let first_llm_request = intercept.first_llm_request.locked().take();
+    let resolved_models = std::mem::take(&mut *intercept.resolved_models.locked()).into_iter().collect();
     let recorded_request_replay = recorded_turn.map(|turn| crate::recorded_turn::RecordedRequestReplay {
         stop_reason: recorded_stop_reason,
         ..turn.fidelity(first_llm_request.as_ref())
@@ -1041,6 +1042,7 @@ pub(crate) async fn run_episode_with_meta(
             target_cost_usd: target_cost_opt,
             recorded_request_replay,
             first_llm_request,
+            resolved_models,
             telemetry: Some(telemetry),
             tool_observation: Some(meta.tools_observable.clone()),
         },
