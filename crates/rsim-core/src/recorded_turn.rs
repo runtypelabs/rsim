@@ -239,8 +239,9 @@ async fn tool_result(
     rpc_id: usize,
     call: &ParsedToolCall,
     input: &JsonValue,
+    place: Option<crate::tool_order::Place>,
 ) -> Result<JsonValue> {
-    let resp = mcp_tools_call(http, &req.mcp_url, &req.episode_token, rpc_id, &call.name, input.clone()).await?;
+    let resp = mcp_tools_call(http, &req.mcp_url, &req.episode_token, rpc_id, &call.name, input.clone(), place).await?;
     let (content, is_error) = if let Some(rpc_err) = resp.get("error") {
         (json!({"ok": false, "error": "mcp_rpc_error", "detail": rpc_err}).to_string(), true)
     } else {
@@ -310,8 +311,12 @@ pub async fn run(http: &reqwest::Client, cfg: &NativeAgentConfig, req: &TurnRequ
         }
 
         let inputs: Vec<JsonValue> = tool_uses.iter().map(|b| b.or("input", json!({}))).collect();
-        let futs =
-            calls.iter().zip(&inputs).enumerate().map(|(i, (call, input))| tool_result(http, req, 100 + round * 100 + i, call, input));
+        let mut places = crate::tool_order::Place::batch(cfg.parallel_tool_calls && calls.len() > 1);
+        let futs = calls
+            .iter()
+            .zip(&inputs)
+            .enumerate()
+            .map(|(i, (call, input))| tool_result(http, req, 100 + round * 100 + i, call, input, places.next()));
         let mut results = tool_results(cfg.parallel_tool_calls, futs).await?;
         if !calls.is_empty() {
             tool_rounds += 1;

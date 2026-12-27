@@ -11,6 +11,7 @@ use crate::spec::{LlmSpec, RunSpec, ScenarioSpec, SearchStrategy, VariantSpec, c
 use anyhow::{Context, Result};
 use serde::Serialize;
 use std::fmt::{self, Display, Formatter};
+use tokio_util::sync::CancellationToken;
 
 /// Hash each large input once, rather than once per episode in the cross product.
 pub(crate) struct CacheKeys {
@@ -338,8 +339,8 @@ pub(crate) fn needs_complete_trials(spec: &RunSpec, carried: bool) -> bool {
 /// from the local cache without executing any target, judge, or provider calls.
 pub(crate) fn compute_plan_forecast(
     spec: &RunSpec,
-    cache: Option<&EpisodeCache>,
-    keys: Option<&CacheKeys>,
+    cached: Option<(&EpisodeCache, &CacheKeys)>,
+    cancel: &CancellationToken,
     causal_prefix_reuse: bool,
     warm_first_wave: bool,
     trial_barriers: bool,
@@ -354,7 +355,7 @@ pub(crate) fn compute_plan_forecast(
         let mut v_regrades = 0usize;
         let mut v_prefix_reuses = 0usize;
         for (si, scenario) in spec.scenarios.iter().enumerate() {
-            let scan = scan_cell_cache(spec, variant, scenario, cache, keys, causal_prefix_reuse, (vi, si));
+            let scan = scan_cell_cache(spec, variant, scenario, cached, cancel, causal_prefix_reuse, (vi, si));
 
             first_response_shares.extend_from_slice(&scan.first_response_shares);
             v_matches += scan.seen;
@@ -417,8 +418,8 @@ fn scan_cell_cache(
     spec: &RunSpec,
     variant: &VariantSpec,
     scenario: &ScenarioSpec,
-    cache: Option<&EpisodeCache>,
-    keys: Option<&CacheKeys>,
+    cached: Option<(&EpisodeCache, &CacheKeys)>,
+    cancel: &CancellationToken,
     causal_prefix_reuse: bool,
     indices: (usize, usize),
 ) -> CellCacheScan {
@@ -439,8 +440,8 @@ fn scan_cell_cache(
     let mut cold_trial_0_cached = false;
     let mut first_response_shares = Vec::new();
 
-    if let (Some(cache), Some(keys)) = (cache, keys) {
-        for t in 0..spec.trials {
+    if let Some((cache, keys)) = cached {
+        for t in (0..spec.trials).take_while(|_| !cancel.is_cancelled()) {
             if keys.eligible(vi, si)
                 && let Some(episode) = cache.get(&keys.key(vi, si, t))
             {
@@ -619,8 +620,14 @@ pub fn execution_plan(spec: &mut RunSpec, opts: &RunOptions) -> Result<Execution
     }
     let warm_first_wave = spec.wave_cache_warming && !matches!(spec.llm, LlmSpec::Mock { .. }) && per_variant > 1;
     let trial_barriers = needs_complete_trials(spec, false);
-    let (variant_counts, forecast, estimated_fresh_cost_usd) =
-        compute_plan_forecast(spec, cache.as_ref(), keys.as_ref(), opts.causal_prefix_reuse, warm_first_wave, trial_barriers);
+    let (variant_counts, forecast, estimated_fresh_cost_usd) = compute_plan_forecast(
+        spec,
+        cache.as_ref().zip(keys.as_ref()),
+        &CancellationToken::new(),
+        opts.causal_prefix_reuse,
+        warm_first_wave,
+        trial_barriers,
+    );
     for (variant, (matches, regrades, prefix_reuses)) in spec.variants.iter().zip(variant_counts) {
         let changes = changes(base, variant);
         if variant.id != base.id && changes.is_empty() {

@@ -126,7 +126,9 @@ fn chat_events(reply: &JsonValue, include_usage: bool) -> String {
                 .enumerate()
                 .map(|(i, call)| {
                     let mut call = call.clone();
-                    call["index"] = json!(i);
+                    if call.is_object() || call.is_null() {
+                        call["index"] = json!(i);
+                    }
                     call
                 })
                 .collect();
@@ -165,8 +167,10 @@ fn responses_events(reply: &JsonValue) -> String {
         data
     };
     let mut created = reply.clone();
-    created["status"] = json!("in_progress");
-    created["output"] = json!([]);
+    if created.is_object() || created.is_null() {
+        created["status"] = json!("in_progress");
+        created["output"] = json!([]);
+    }
     emit(&mut out, json!({"type": "response.created", "response": created}));
     let items = reply.get("output").and_then(JsonValue::as_array).cloned().unwrap_or_default();
     for (output_index, item) in items.iter().enumerate() {
@@ -264,6 +268,9 @@ impl FrameBuffer {
 
 pub(crate) fn streamed_request(protocol: WireProtocol, body: &JsonValue) -> JsonValue {
     let mut streamed = body.clone();
+    if !streamed.is_object() {
+        return streamed;
+    }
     streamed["stream"] = json!(true);
     if protocol == WireProtocol::OpenAiChat {
         streamed["stream_options"] = json!({"include_usage": true});
@@ -325,16 +332,21 @@ impl StreamedReply {
         }
         for (index, raw) in std::mem::take(&mut self.tool_inputs) {
             match serde_json::from_str::<JsonValue>(&raw) {
-                Ok(input) => self.message["content"][index]["input"] = input,
+                Ok(input) => {
+                    let block = self.message.get_mut("content").and_then(|content| content.get_mut(index));
+                    let block = block.and_then(JsonValue::as_object_mut).ok_or("stream restarted after a tool input")?;
+                    block.insert("input".to_string(), input);
+                }
                 Err(_) if raw.is_empty() || self.message["stop_reason"] == "max_tokens" => {}
                 Err(err) => return Err(format!("invalid streamed tool input: {err}")),
             }
         }
         for ((index, _), call) in std::mem::take(&mut self.tool_calls) {
-            if let Some(message) = self.choices.get_mut(&index).and_then(|choice| choice.get_mut("message")) {
+            let message = self.choices.get_mut(&index).and_then(|choice| choice.get_mut("message"));
+            if let Some(message) = message.and_then(JsonValue::as_object_mut) {
                 match message.get_mut("tool_calls").and_then(JsonValue::as_array_mut) {
                     Some(calls) => calls.push(JsonValue::Object(call)),
-                    None => message["tool_calls"] = json!([call]),
+                    None => drop(message.insert("tool_calls".to_string(), json!([call]))),
                 }
             }
         }
@@ -739,6 +751,36 @@ mod tests {
             assert_eq!((&choice["index"], &choice["finish_reason"]), (&json!(index), &json!(stop)));
             assert_eq!((&choice["message"]["content"], &choice["message"]["tool_calls"][0]["id"]), (&json!(text), &json!(text)));
         }
+    }
+
+    #[test]
+    fn malformed_replies_do_not_panic() {
+        let chat = reply_to_sse(WireProtocol::OpenAiChat, &json!({"choices": [{"message": {"tool_calls": ["x", 1, {"id": "a"}]}}]}), false);
+        assert!(chat.contains(r#"["x",1,{"id":"a","index":2}]"#), "{chat}");
+        for reply in [json!([1]), json!("text"), json!(7), json!(true), json!(null)] {
+            assert!(reply_to_sse(WireProtocol::OpenAiResponses, &reply, false).contains("response.completed"));
+        }
+        let mut chat = StreamedReply::new(WireProtocol::OpenAiChat);
+        let calls = json!({"choices": [{"message": "x", "delta": {"tool_calls": [{"index": 0, "id": "a"}]}}]});
+        chat.push(format!("data: {calls}\n\ndata: [DONE]\n\n").as_bytes()).unwrap();
+        assert!(chat.finish().is_ok());
+    }
+
+    #[test]
+    fn an_anthropic_stream_that_restarts_after_a_tool_input_is_an_error() {
+        let start = json!({"type": "message_start", "message": {"content": []}});
+        let events = [
+            start.clone(),
+            json!({"type": "content_block_start", "index": 0, "content_block": {"type": "tool_use", "input": {}}}),
+            json!({"type": "content_block_delta", "index": 0, "delta": {"type": "input_json_delta", "partial_json": "{}"}}),
+            start,
+            json!({"type": "message_stop"}),
+        ];
+        let mut reply = StreamedReply::new(WireProtocol::AnthropicMessages);
+        for event in events {
+            reply.push(format!("data: {event}\n\n").as_bytes()).unwrap();
+        }
+        assert!(reply.finish().unwrap_err().contains("restarted"));
     }
 
     #[test]

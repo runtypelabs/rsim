@@ -139,6 +139,8 @@ fn has_nextest() -> bool {
 
 fn test(extra: &[OsString]) -> Result<(), String> {
     let mut command = cargo();
+    // INVARIANT: tests set this themselves; an exported value would stop those that use a loopback provider.
+    command.env_remove("RSIM_OFFLINE");
     if has_nextest() {
         command.args(["nextest", "run", "--workspace", "--locked"]);
         if env::var_os("CI").is_some() {

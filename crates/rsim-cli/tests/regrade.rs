@@ -442,6 +442,7 @@ async fn regrade_decision_pricing_plan_wording_and_nested_failures() {
         cmd.extend(extra);
         let out = Command::new(env!("CARGO_BIN_EXE_rsim"))
             .current_dir(&f.0)
+            .env_remove("RSIM_OFFLINE")
             .env("NO_PROXY", "127.0.0.1")
             .env("RSIM_TEST_PROVIDER", "fixture")
             .env("XDG_CONFIG_HOME", &f.0)

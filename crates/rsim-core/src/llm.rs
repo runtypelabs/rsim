@@ -212,6 +212,15 @@ impl std::fmt::Display for UnsentRequest {
 
 impl std::error::Error for UnsentRequest {}
 
+pub(crate) const REFUSED_REDIRECT: &str = "the provider redirected too often or to another origin, which must not receive the API key";
+
+pub(crate) fn same_origin_redirects() -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(|attempt| {
+        let same_origin = attempt.previous().last().is_some_and(|from| from.origin() == attempt.url().origin());
+        if same_origin && attempt.previous().len() <= 10 { attempt.follow() } else { attempt.error(REFUSED_REDIRECT) }
+    })
+}
+
 pub(crate) fn known_unsent(error: &anyhow::Error) -> bool {
     error.is::<UnsentRequest>() || error.downcast_ref::<reqwest::Error>().is_some_and(reqwest::Error::is_builder)
 }
@@ -256,7 +265,12 @@ impl LlmBackend {
             model_pricing: BTreeMap::new(),
             catalog_pricing: BTreeMap::new(),
             unpriced_models: Mutex::new(BTreeSet::new()),
-            http: reqwest::Client::builder().pool_max_idle_per_host(128).timeout(request_timeout).build().expect("reqwest client"),
+            http: reqwest::Client::builder()
+                .pool_max_idle_per_host(128)
+                .timeout(request_timeout)
+                .redirect(same_origin_redirects())
+                .build()
+                .expect("reqwest client"),
             request_timeout,
             retry_timeouts: true,
             judge_inference: None,
@@ -273,6 +287,8 @@ impl LlmBackend {
     fn upstream_error(&self, err: reqwest::Error, what: &str) -> anyhow::Error {
         if err.is_timeout() {
             anyhow!(llm_timeout_message(what, self.request_timeout))
+        } else if err.is_redirect() {
+            anyhow::Error::new(err).context(format!("upstream {what} request failed: {REFUSED_REDIRECT}"))
         } else {
             anyhow::Error::new(err).context(format!("upstream {what} request failed"))
         }

@@ -20,6 +20,7 @@ fn simulate_with(dir: &Path, scenario: &Value, configure: impl FnOnce(&mut Value
     fs::create_dir_all(dir).unwrap();
     fs::write(dir.join("spec.json"), spec.to_string()).unwrap();
     let run = Command::new(env!("CARGO_BIN_EXE_rsim"))
+        .env_remove("RSIM_OFFLINE")
         .env("RSIM_PRICING_SOURCE", "none")
         .env("RSIM_FORK_FIXTURE", "loopback")
         .current_dir(dir)
@@ -40,6 +41,7 @@ fn scripted_fork_resumes_the_very_next_user_message() {
     let dir = std::env::temp_dir().join(format!("rsim-continuation-{}", uuid::Uuid::new_v4()));
     let pack = simulate(&dir, &scenario());
     let fork = Command::new(env!("CARGO_BIN_EXE_rsim"))
+        .env_remove("RSIM_OFFLINE")
         .env("RSIM_PRICING_SOURCE", "none")
         .current_dir(&dir)
         .args(["fork", "out/packs/v_s_t0.simpack.json", "--turn", "1", "--out", "fork.json"])
@@ -109,6 +111,7 @@ fn fork_restores_recorded_tool_history_with_the_planted_read() {
         spec["llm"]["rules"] = json!([{"unless_tool_called":"lookup","call_tool":"lookup"},{"reply":"answer"}]);
     });
     let fork = Command::new(env!("CARGO_BIN_EXE_rsim"))
+        .env_remove("RSIM_OFFLINE")
         .env("RSIM_PRICING_SOURCE", "none")
         .current_dir(&dir)
         .args(["fork", "out/packs/v_s_t0.simpack.json", "--turn", "0", "--out", "fork.json"])
@@ -132,6 +135,7 @@ fn fork_restores_recorded_tool_history_with_the_planted_read() {
 
 fn fork(dir: &Path, at: usize, args: &[&str]) -> Value {
     let result = Command::new(env!("CARGO_BIN_EXE_rsim"))
+        .env_remove("RSIM_OFFLINE")
         .env("RSIM_PRICING_SOURCE", "none")
         .env("RSIM_FORK_FIXTURE", "loopback")
         .current_dir(dir)
@@ -354,6 +358,7 @@ fn legacy_gaps_are_visible_and_missing_checkpoints_fail_closed() {
     pack["episode"]["turns"][0]["messages_after_turn"] = json!([]);
     fs::write(&file, pack.to_string()).unwrap();
     let failed = Command::new(env!("CARGO_BIN_EXE_rsim"))
+        .env_remove("RSIM_OFFLINE")
         .env("RSIM_PRICING_SOURCE", "none")
         .current_dir(&dir)
         .args(["fork", "out/packs/v_s_t0.simpack.json", "--turn", "1"])
@@ -545,6 +550,47 @@ async fn loopback_judge_and_driver_costs_are_separate_from_the_episode_cap() {
             assert!(child["grade"]["assertions"][0]["detail"].to_string().contains("score=1.00"));
         }
         fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn parallel_tool_calls_are_recorded_in_the_order_the_model_listed_them() {
+    let provider = loopback(Router::new().route(
+        "/v1/chat/completions",
+        post(|Json(body): Json<Value>| async move {
+            if body["messages"].as_array().unwrap().last().unwrap()["role"] != "user" {
+                return completion(&json!({"role":"assistant","content":"answer"}));
+            }
+            let call = |i: usize| {
+                json!({"id":format!("c{i}"),"type":"function","function":{"name":"write","arguments":json!({"id":i.to_string()}).to_string()}})
+            };
+            completion(&json!({"role":"assistant","content":null,"tool_calls":(0..8).map(call).collect::<Vec<_>>()}))
+        }),
+    ))
+    .await;
+    let dir = std::env::temp_dir().join(format!("rsim-order-{}", uuid::Uuid::new_v4()));
+    let mut sc = scenario();
+    sc["follow_ups"] = json!([]);
+    sc["max_turns"] = json!(1);
+    simulate_with(&dir, &sc, |spec| {
+        spec["llm"] = provider;
+        spec["trials"] = json!(40);
+        spec["concurrency"] = json!(8);
+        spec["model_pricing"] = json!({"mock":rates()});
+        spec["world"] = json!({"schema_sql":"CREATE TABLE events(id TEXT);","tools":[{"name":"write","description":"write","mode":"execute",
+            "sql":"INSERT INTO events VALUES (:id)","params":[{"name":"id","param_type":"string","description":"id"}]}]});
+    });
+    let episodes = fs::read_to_string(dir.join("out/episodes.jsonl")).unwrap();
+    fs::remove_dir_all(dir).unwrap();
+    let expected: Vec<String> = (0..8).map(|i| i.to_string()).collect();
+    assert_eq!(episodes.lines().count(), 40);
+    for line in episodes.lines() {
+        let episode: Value = serde_json::from_str(line).unwrap();
+        let ids = |rows: &Value, at: &str| -> Vec<String> {
+            rows.as_array().unwrap().iter().map(|row| row.pointer(at).unwrap().as_str().unwrap().to_string()).collect()
+        };
+        assert_eq!(ids(&episode["tool_calls"], "/args/id"), expected);
+        assert_eq!(ids(&episode["final_world_tables"]["events"], "/id"), expected);
     }
 }
 

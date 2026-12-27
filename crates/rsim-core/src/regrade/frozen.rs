@@ -57,7 +57,7 @@ fn validate_row(row: &ScenarioResult, record: &EpisodeRecord) -> Result<()> {
 fn load_pack(dir: &Path, row: &ScenarioResult, record: &EpisodeRecord) -> Result<SimPack> {
     ensure!(record.error.is_none(), "the target failed; choose a completed episode or rerun the target");
     ensure!(record.grade.status != GradeStatus::NotComparable, "the episode was not comparable; choose a complete recording");
-    let file = regular_file(&dir.join(record.simpack_name()))
+    let file = regular_file(&record.simpack_path(dir))
         .context("missing or unreadable simpack; regrade needs the original packs saved by rsim run without --no-simpacks")?;
     let mut pack: SimPack = serde_json::from_reader(BufReader::new(file)).map_err(|_| anyhow!("invalid simpack JSON"))?;
     ensure!(pack.format_version == 2, "unsupported simpack version; use packs saved by rsim 0.4");

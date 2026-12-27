@@ -185,12 +185,23 @@ impl EpisodeRecord {
         if Path::new(&cell).file_name() == Some(cell.as_ref()) {
             return cell;
         }
+        self.episode_simpack_name()
+    }
+
+    #[must_use]
+    pub(crate) fn episode_simpack_name(&self) -> String {
         let name = format!("{}.simpack.json", self.episode_id);
         if Path::new(&name).file_name() == Some(name.as_ref()) {
             name
         } else {
             format!("{}.simpack.json", crate::spec::content_hash(&self.episode_id))
         }
+    }
+
+    #[must_use]
+    pub fn simpack_path(&self, packs: &Path) -> std::path::PathBuf {
+        let own = packs.join(self.episode_simpack_name());
+        if own.symlink_metadata().is_ok() { own } else { packs.join(self.simpack_name()) }
     }
 }
 

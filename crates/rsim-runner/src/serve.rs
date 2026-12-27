@@ -449,6 +449,8 @@ fn validate_carried(req: &RsimExecuteRunRequest) -> std::result::Result<(), &'st
     Ok(())
 }
 
+const MAX_PLANNED_EPISODES: usize = 1_000_000;
+
 fn prepare_hosted_request(req: &mut RsimExecuteRunRequest) -> std::result::Result<(usize, usize), &'static str> {
     let requires = |name: &str| req.required_capabilities.iter().any(|cap| cap == name);
     if requires(CELL_SELECTION) != req.cell_selection.is_some()
@@ -494,12 +496,8 @@ fn prepare_hosted_request(req: &mut RsimExecuteRunRequest) -> std::result::Resul
     let unused = prepare_spec(&mut req.spec, None).map_err(|_| "invalid hosted run dimensions or decision settings")?;
     validate_hosted_spec(&req.spec)?;
     validate_carried(req)?;
-    let planned = req
-        .spec
-        .trials
-        .checked_mul(req.spec.variants.len())
-        .and_then(|n| n.checked_mul(req.spec.scenarios.len()))
-        .ok_or("episode count overflow")?;
+    let planned =
+        rsim_core::scheduler::grid_size(&req.spec).filter(|n| *n <= MAX_PLANNED_EPISODES).ok_or("a run is limited to 1000000 episodes")?;
     let planned = req.cell_selection.as_ref().map_or(planned, |cells| cells.indices.len());
     Ok((req.repair.as_ref().map_or(planned, |batch| batch.cells.len()), unused))
 }
@@ -1165,6 +1163,10 @@ mod tests {
         duplicate.spec.variants[1].id = "another".into();
         duplicate.spec.trials = usize::MAX;
         assert!(prepare_hosted_request(&mut duplicate).is_err());
+        for (trials, accepted) in [(500_000, true), (500_001, false), (1_000_000_000_000, false)] {
+            duplicate.spec.trials = trials;
+            assert_eq!(prepare_hosted_request(&mut duplicate).is_ok(), accepted, "{trials}");
+        }
         request.spec.variants[0].guards_file = Some("rules.json".into());
         assert_eq!(prepare_hosted_request(&mut request), Err("hosted runs cannot read local input files"));
     }

@@ -658,17 +658,69 @@ async fn freed_slots_start_later_trials_while_an_earlier_episode_is_blocked() {
 }
 
 #[test]
-fn cells_that_share_a_pack_name_still_complete() {
+fn cells_that_share_a_pack_name_each_keep_their_pack() {
+    for (variants, scenarios) in [(["a_b", "a"], ["c", "b_c"]), (["v", "V"], ["s", "S"]), (["v", "w"], ["\u{e9}", "e\u{301}"])] {
+        let mut f = Fixture::new();
+        let scenario = f.1["scenarios"][0].clone();
+        f.1["scenarios"] = json!([scenario, scenario]);
+        for i in 0..2 {
+            f.1["variants"][i]["id"] = json!(variants[i]);
+            f.1["scenarios"][i]["id"] = json!(scenarios[i]);
+        }
+        assert_eq!(f.report()["completed_episodes"], 4);
+        assert_eq!(f.episodes().len(), 4);
+        assert_eq!(fs::read_dir(f.0.join("out/packs")).unwrap().count(), 4, "{variants:?} {scenarios:?}");
+        let cell = format!("out/packs/{}_{}_t0.simpack.json", variants[0], scenarios[1]);
+        assert!(f.0.join(cell).is_file(), "the first of a shared name and every other cell keep the documented name");
+        assert_eq!(f.rebuild_html().matches("Replay this conversation").count(), 4);
+    }
+}
+
+#[test]
+fn hundreds_of_episodes_may_start_at_once() {
     let mut f = Fixture::new();
-    f.1["variants"][0]["id"] = json!("a_b");
-    f.1["variants"][1]["id"] = json!("a");
-    let mut other = f.1["scenarios"][0].clone();
-    f.1["scenarios"][0]["id"] = json!("c");
-    other["id"] = json!("b_c");
-    f.1["scenarios"].as_array_mut().unwrap().push(other);
-    assert_eq!(f.report()["completed_episodes"], 4);
-    assert_eq!(f.episodes().len(), 4);
-    assert_eq!(fs::read_dir(f.0.join("out/packs")).unwrap().count(), 3);
+    f.1["trials"] = json!(150);
+    f.1["concurrency"] = json!(300);
+    f.1["llm"]["base_latency_ms"] = json!(20);
+    let out = f.run_with(&["--no-simpacks", "--no-cache"]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let errors: Vec<Value> = f.episodes().into_iter().map(|e| e["error"].clone()).filter(|e| !e.is_null()).collect();
+    assert_eq!(errors, Vec::<Value>::new());
+}
+
+#[test]
+fn a_run_too_large_to_plan_is_refused() {
+    let mut f = Fixture::new();
+    for trials in [1_000_000_000_000_000_u64, u64::MAX / 2, u64::MAX] {
+        f.1["trials"] = json!(trials);
+        let out = f.run();
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        assert!(String::from_utf8_lossy(&out.stderr).contains("episodes"), "{out:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_cancelled_run_stops_planning_and_reports_its_full_size() {
+    use rsim_core::scheduler::{RunOptions, execute_run};
+    let mut f = Fixture::new();
+    f.1["trials"] = json!(400_000);
+    let cancel = tokio_util::sync::CancellationToken::new();
+    cancel.cancel();
+    let opts = RunOptions {
+        use_cache: true,
+        save_simpacks: false,
+        output_dir: f.0.join("out"),
+        quiet: true,
+        spec_dir: None,
+        cancel: Some(cancel),
+        unused_scenarios: 0,
+        causal_prefix_reuse: false,
+    };
+    let spec = serde_json::from_value(f.1.clone()).unwrap();
+    let started = std::time::Instant::now();
+    let report = execute_run(&spec, &opts).await.unwrap().report;
+    assert!(started.elapsed() < std::time::Duration::from_secs(3), "{:?}", started.elapsed());
+    assert_eq!((report.planned_episodes, report.completed_episodes), (800_000, 0));
 }
 
 #[tokio::test]
