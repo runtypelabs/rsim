@@ -2,6 +2,43 @@
 
 ## Unreleased
 
+## 0.10.0
+
+### Features
+
+- `report.json` now says which versions its result is true of. New optional fields: `engine_version` (the rsim version), `created_at` (RFC 3339 UTC) and `stamp`, which holds full SHA-256 digests of each arm's prompt and tool definitions, the checks and the scenarios, with the requested model, the model names the provider returned, and the judge model. Store the stamp with a result and compare it later to tell whether the result still applies. Episodes in `episodes.jsonl` gain an optional `resolved_models` list. Existing fields and older reports are unchanged.
+
+  See https://github.com/runtypelabs/rsim/blob/main/docs/debugging-runs.md#tell-which-versions-a-result-is-true-of for the shape and how each digest is computed.
+
+### Fixes
+
+- Fix 15 bugs found while checking rsim against a second implementation.
+
+  **Security**
+
+  - Provider API keys are no longer sent to another host when a provider answers with a redirect. `rsim proxy` and direct model calls follow redirects within the same origin only, and report any other redirect as an error.
+  - `rsim-runner` refuses a run of more than 1,000,000 episodes with status 400. A run too large to plan now ends with an error instead of stopping the process.
+
+  **Runs**
+
+  - Runs with more than about 128 concurrent episodes no longer fail on macOS with `MCP tools/list failed`.
+  - A run can be cancelled while it is being planned.
+  - Agent requests over 2 MB are accepted instead of refused with status 413.
+  - An agent worker that dies during a turn is reported with its exit status, not as a failed request.
+  - Malformed provider replies fail the call instead of panicking.
+
+  **Results**
+
+  - Judge verdicts are reused from disk for conversations with tool calls. The time a tool call took is no longer part of the cache key or the judge prompt.
+  - Parallel tool calls from the built-in agent run and are recorded in the order the model listed them, so repeated runs agree. Model-judged guards on calls in one message now run one after another.
+  - Two variant and scenario pairs with the same combined name each keep their simpack.
+  - An `execute` tool with a `RETURNING` clause succeeds and returns its rows. Before, it reported an error after the write had happened.
+  - World tables with a double quote in their name no longer break saved results.
+  - The released `rsim` binary reads long decimal numbers exactly.
+  - A proxy that saw no calls reports a spend of `0`, not `-0`.
+
+  For contributors, `cargo xtask test` also passes when `RSIM_OFFLINE` is set.
+
 ## 0.9.7
 
 ### Fixes
