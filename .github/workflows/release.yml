@@ -33,7 +33,7 @@ env:
 jobs:
   version:
     name: Resolve version
-    runs-on: ubuntu-latest
+    runs-on: &linux-small ${{ github.repository == 'runtypelabs/rsim' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
     timeout-minutes: 5
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -77,12 +77,12 @@ jobs:
             file: rsim
             runnable: false
           - target: x86_64-unknown-linux-musl
-            runner: ubuntu-latest
+            runner: &linux-build ${{ github.repository == 'runtypelabs/rsim' && 'blacksmith-4vcpu-ubuntu-2604' || 'ubuntu-latest' }}
             file: rsim
             zig: true
             runnable: true
           - target: aarch64-unknown-linux-musl
-            runner: ubuntu-latest
+            runner: *linux-build
             file: rsim
             zig: true
             runnable: false
@@ -137,7 +137,7 @@ jobs:
 
   build-runner:
     name: Build rsim-runner (x86_64-unknown-linux-musl)
-    runs-on: ubuntu-latest
+    runs-on: *linux-build
     timeout-minutes: 30
     defaults:
       run:
@@ -174,7 +174,7 @@ jobs:
 
   licenses:
     name: Collect licenses
-    runs-on: ubuntu-latest
+    runs-on: *linux-small
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -243,7 +243,7 @@ jobs:
   pack:
     name: Pack GitHub Packages and public npm tarballs
     needs: [version, build, licenses]
-    runs-on: ubuntu-latest
+    runs-on: *linux-small
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -321,6 +321,7 @@ jobs:
     needs: [version, pack, cdn-staging]
     if: needs.version.outputs.publish == 'true' && github.repository == 'runtypelabs/rsim'
     environment: npm-production
+    # npm trusted publishing requires a GitHub-hosted runner.
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
