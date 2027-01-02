@@ -21,6 +21,7 @@ mod release_policy;
 mod replay_cli;
 mod replay_reporting;
 mod report_stamp;
+mod run_events;
 mod scheduler_regressions;
 mod sigterm;
 mod statistical_validation;

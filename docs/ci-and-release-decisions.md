@@ -25,6 +25,33 @@ For `rsim run` **without** `[decision]` or `--margin` (same `2` / `3` / `130` ru
 | Single variant | Every graded episode passed and no critical check failed (not approval). | Any graded episode or critical check failed. |
 | Multiple variants | No candidate failed a critical check or regressed (`WORSE` / `PRUNED (WORSE)` / `REGRESSION FAIL`); inconclusive results and baseline failures still exit `0` (not approval). | Any candidate failed a critical check or regressed against the baseline. |
 
+## Follow a run live
+
+`rsim run --json` prints one report when the run ends. To show progress while it runs, use `--events` instead. It prints one JSON object per line to stdout and keeps messages for people on stderr:
+
+```sh
+$ rsim run examples/showcase.toml --pricing-source none --events
+{"event":"run_started","format":"rsim.run-events/v1","spec_name":"rsim-showcase","planned_episodes":4,"variants":2,"scenarios":1,"trials":2}
+{"event":"episode_completed","episode_id":"ep_24c44cec0a91","variant_id":"baseline","scenario_id":"eligible_refund","trial":0,"outcome":"failed","cost_usd":0.002841,"completed_episodes":1,"planned_episodes":4}
+...
+{"event":"run_completed","run_id":"run_737183a70e","exit_code":0,"release_status":"not_requested","next_action":"REGRESSION_PASSED_NEED_MORE_SCENARIOS","completed_episodes":4,"planned_episodes":4,"total_cost_usd":0.02787,"report":".rsim-out/report.json"}
+```
+
+| Event | When | Fields to know |
+| --- | --- | --- |
+| `run_started` | Once, first | `format` names the version of these events. `planned_episodes` counts every variant, scenario and trial after filters and caps. |
+| `episode_completed` | Once per finished episode, including cached ones | `outcome` is `passed`, `failed`, `ungraded`, `not_comparable` or `error`. `trial` starts at 0, as in `episodes.jsonl`. |
+| `variant_pruned` | When `early-stop` or `halving` drops a variant | `reason`. The run can then finish with fewer episodes than planned. |
+| `budget_exhausted` | When the run reaches `--budget` | `spent_usd`, `budget_usd` |
+| `run_completed` | Once, last | `exit_code` matches the process. `release_status` and `next_action` match `release.status` and `next_step.action` in the saved `report`, and are `null` when the report has none. |
+
+- Treat a stream without `run_completed` as a run that did not finish. The exit code and stderr say why.
+- Episodes finish in any order. Match them by `variant_id`, `scenario_id` and `trial`.
+- Ignore events and fields you don't recognize. New ones can be added to `rsim.run-events/v1`; removing or changing one gets a new `format`.
+- Events leave out transcripts. Read `episodes.jsonl` after `run_completed`.
+- If the reader closes the stream, the run continues and saves its results. Stop the process to stop the run.
+- `--events` can't be combined with `--json` or `--plan`.
+
 ## The four comparison layers
 
 Read all four layers of a comparison together (see [statistical methods](statistical-methods.md) for derivations and worked examples):

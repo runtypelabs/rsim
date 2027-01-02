@@ -95,6 +95,7 @@ Point your coding agent at these:
 Key conventions for automated runs:
 - Always preview cost and cluster count first with `rsim run <spec> --plan --json` (zero network calls).
 - Pass `--json` on any subcommand for machine-readable stdout (diagnostics go to stderr).
+- Pass `--events` to `rsim run` to [follow a run live](docs/ci-and-release-decisions.md#follow-a-run-live) as JSON Lines on stdout.
 - Set `RSIM_PRICING_SOURCE=none` (or `RSIM_OFFLINE=1`) for offline/mock runs to skip pricing catalog fetches.
 - For release gates, check `release.status == "approved"` in `report.json`
 
